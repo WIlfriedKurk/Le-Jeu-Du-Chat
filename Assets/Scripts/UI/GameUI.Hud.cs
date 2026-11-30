@@ -1,0 +1,469 @@
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+/// <summary>
+/// Interface en jeu : une vue par joueur local (écran partagé), chrono ou mèche de la bombe,
+/// scores, aide, noms au-dessus des têtes, mode spectateur, pause et résultats.
+/// </summary>
+public partial class GameUI
+{
+    class View
+    {
+        public LocalSlot slot;
+        public SlapHand slap;
+        public VisualElement root, crosshair, hitmarker;
+        public Label role, info, banner, freeze, speed;
+    }
+
+    readonly List<View> views = new List<View>();
+    VisualElement viewsRoot, tagsRoot, timerWrap, scorePanel, scoreRows, helpPanel, hintWrap;
+    Label timerLabel, modeLabel, scoreTitle, hintLabel;
+    readonly List<Label> tagPool = new List<Label>();
+    readonly List<(VisualElement row, VisualElement dot, Label name, Label val)> scoreRowPool = new List<(VisualElement, VisualElement, Label, Label)>();
+
+    bool helpVisible = true;
+    float helpShownAt;
+    int viewsSignature = -1;
+    float nextScore;
+    GameMode helpMode = (GameMode)(-1);
+
+    void BuildHud()
+    {
+        viewsRoot = V("layer");
+        hudLayer.Add(viewsRoot);
+        tagsRoot = V("layer");
+        hudLayer.Add(tagsRoot);
+
+        timerWrap = V("top-center");
+        timerLabel = L("3:00", "timer-pill");
+        modeLabel = L("", "mode-label");
+        timerWrap.Add(timerLabel);
+        timerWrap.Add(modeLabel);
+        hudLayer.Add(timerWrap);
+
+        scorePanel = V("score");
+        scoreTitle = L("", "score-title");
+        scoreRows = V();
+        scorePanel.Add(scoreTitle);
+        scorePanel.Add(scoreRows);
+        hudLayer.Add(scorePanel);
+
+        helpPanel = V("help");
+        hudLayer.Add(helpPanel);
+
+        hintWrap = V("hint-wrap");
+        hintLabel = L("Clique dans le jeu pour capturer la souris", "hint");
+        hintWrap.Add(hintLabel);
+        hudLayer.Add(hintWrap);
+
+        IgnorePicking(hudLayer);
+    }
+
+    void BuildHelp()
+    {
+        helpPanel.Clear();
+        string title, rule;
+        switch (manager.Mode)
+        {
+            case GameMode.Contamination:
+                title = "CONTAMINATION";
+                rule = "Survis le plus longtemps. Chaque claque d'un chat contamine un survivant.";
+                break;
+            case GameMode.Bombe:
+                title = "BOMBE";
+                rule = "Refile la bombe d'une claque avant la fin de la mèche, sinon tu exploses.";
+                break;
+            default:
+                title = "CHAT CLASSIQUE";
+                rule = "Sois chat le moins longtemps possible. Le chat transmet son rôle d'une claque.";
+                break;
+        }
+        helpPanel.Add(L(title, "help-title"));
+        helpPanel.Add(L(rule, "help-line"));
+        helpPanel.Add(L("Clavier : ZQSD bouger · Espace sauter · Maj sprint · C glisser · Clic claque", "help-line"));
+        helpPanel.Add(L("Manette : A sauter · LB sprint · B glisser · X ou RB claque", "help-line"));
+        helpPanel.Add(L("Saute face à un mur pour l'escalader · cours le long d'un mur puis saute pour rebondir", "help-line"));
+        helpPanel.Add(L("Glisse sous les ouvertures basses · H : cacher l'aide · Échap : " + (manager.Session == SessionType.Local ? "pause" : "menu"), "help-line"));
+        IgnorePicking(helpPanel);
+        helpMode = manager.Mode;
+    }
+
+    void UpdateHud()
+    {
+        bool outdated = viewsSignature < 0 || views.Count != manager.Locals.Count;
+        for (int i = 0; !outdated && i < views.Count; i++) outdated = views[i].slot != manager.Locals[i];
+        if (outdated)
+        {
+            RebuildViews();
+            viewsSignature = 1;
+        }
+        foreach (var v in views) UpdateView(v);
+
+        bool split = manager.Locals.Count > 1;
+        bool bomb = manager.Mode == GameMode.Bombe;
+        float tl = manager.TimeLeft;
+        int t = Mathf.CeilToInt(tl);
+        timerLabel.text = bomb ? (tl < 10f ? $"{tl:0.0}" : $"{t}") : $"{t / 60}:{t % 60:00}";
+        timerLabel.EnableInClassList("bomb", bomb);
+        timerLabel.EnableInClassList("urgent", manager.Phase == GamePhase.Playing && (bomb ? tl <= 5f : t <= 10));
+        modeLabel.text = manager.Mode == GameMode.Classique ? "CHAT CLASSIQUE"
+            : manager.Mode == GameMode.Contamination ? $"CONTAMINATION · {manager.Survivors} SURVIVANT(S)"
+            : $"BOMBE · {manager.AliveCount} EN VIE";
+        timerWrap.style.top = split ? Length.Percent(50) : new Length(14f);
+        timerWrap.style.marginTop = split ? -46f : 0f;
+
+        if (Time.time >= nextScore)
+        {
+            nextScore = Time.time + 0.25f;
+            UpdateScores();
+        }
+
+        if (helpMode != manager.Mode) BuildHelp();
+        Show(helpPanel, helpVisible && manager.Phase == GamePhase.Playing && Time.time - helpShownAt < 25f);
+
+        bool needClick = manager.HasMouseLocal && UnityEngine.Cursor.lockState != CursorLockMode.Locked &&
+                         manager.Phase == GamePhase.Playing && !manager.Paused && !manager.ShowOnlineMenu;
+        Show(hintWrap, needClick);
+        hudLayer.EnableInClassList("hud-split", split);
+
+        UpdateNameTags();
+    }
+
+    // ---------------------------------------------------------------- Vues des joueurs
+
+    void RebuildViews()
+    {
+        viewsRoot.Clear();
+        views.Clear();
+        bool split = manager.Locals.Count > 1;
+
+        foreach (var s in manager.Locals)
+        {
+            var v = new View { slot = s, slap = s.runner ? s.runner.GetComponent<SlapHand>() : null };
+            v.root = V("hud-view");
+            if (split) { v.root.AddToClassList("split"); v.root.AddToClassList("split-border"); }
+
+            Rect r = s.cam != null ? s.cam.rect : new Rect(0f, 0f, 1f, 1f);
+            v.root.style.left = Length.Percent(r.x * 100f);
+            v.root.style.top = Length.Percent((1f - r.yMax) * 100f);
+            v.root.style.width = Length.Percent(r.width * 100f);
+            v.root.style.height = Length.Percent(r.height * 100f);
+
+            v.crosshair = V("crosshair");
+            v.root.Add(v.crosshair);
+            v.hitmarker = V("hitmarker");
+            v.root.Add(v.hitmarker);
+
+            var top = V("top-center");
+            bool underTimer = manager.Locals.Count == 2 && views.Count == 1;
+            top.style.top = !split ? 136f : underTimer ? 84f : 12f;
+            if (split && s.runner)
+                top.Add(L(s.runner.displayName, "player-name"));
+            v.role = L("", "role-pill");
+            v.info = L("", "info");
+            top.Add(v.role);
+            top.Add(v.info);
+            v.root.Add(top);
+
+            v.banner = L("", "banner");
+            v.root.Add(v.banner);
+            v.freeze = L("", "freeze");
+            v.root.Add(v.freeze);
+            v.speed = L("", "speed");
+            v.root.Add(v.speed);
+
+            IgnorePicking(v.root);
+            viewsRoot.Add(v.root);
+            views.Add(v);
+        }
+    }
+
+    void UpdateView(View v)
+    {
+        var me = v.slot.runner;
+        if (me == null) return;
+        var mode = manager.Mode;
+        bool it = me.IsIt;
+        string role, info = "";
+        Color infoColor = Dark;
+        string pill;
+
+        if (me.Eliminated)
+        {
+            role = "SPECTATEUR";
+            pill = "pill-out";
+            var watched = v.slot.parkour ? v.slot.parkour.Spectating : null;
+            info = watched != null ? $"Tu regardes {manager.NameOf(watched)} · saut ou clic pour changer" : "";
+        }
+        else if (it)
+        {
+            pill = "pill-it";
+            role = mode == GameMode.Bombe ? "TU AS LA BOMBE" : mode == GameMode.Contamination ? "CONTAMINÉ" : "TU ES LE CHAT";
+            var prey = Nearest(me, r => !r.IsIt, out float d);
+            info = prey != null ? $"Cible la plus proche : {manager.NameOf(prey)} · {d:0} m" : "Plus personne à attraper !";
+        }
+        else
+        {
+            pill = "pill-free";
+            role = mode == GameMode.Bombe ? "ÉVITE LA BOMBE" : mode == GameMode.Contamination ? "SURVIS !" : "FUIS LE CHAT !";
+            var chat = Nearest(me, r => r.IsIt, out float d);
+            if (chat != null)
+            {
+                info = mode == GameMode.Contamination ? $"{manager.ItCount} chat(s) · le plus proche à {d:0} m"
+                    : mode == GameMode.Bombe ? $"La bombe : {manager.NameOf(chat)} · {d:0} m"
+                    : $"Le chat ({manager.NameOf(chat)}) est à {d:0} m";
+                if (d < 8f) infoColor = new Color(0.85f, 0.12f, 0.1f);
+            }
+        }
+        if (v.role.text != role) v.role.text = role;
+        v.role.EnableInClassList("pill-it", pill == "pill-it");
+        v.role.EnableInClassList("pill-free", pill == "pill-free");
+        v.role.EnableInClassList("pill-out", pill == "pill-out");
+        if (v.info.text != info) v.info.text = info;
+        Show(v.info, info.Length > 0);
+        v.info.style.color = infoColor;
+
+        bool showBanner = Time.time < v.slot.bannerUntil && !string.IsNullOrEmpty(v.slot.banner);
+        if (showBanner)
+        {
+            if (v.banner.text != v.slot.banner) v.banner.text = v.slot.banner;
+            v.banner.style.color = v.slot.bannerColor;
+        }
+        v.banner.EnableInClassList("show", showBanner);
+
+        bool frozen = me.IsFrozen && manager.Phase == GamePhase.Playing && !me.Eliminated;
+        Show(v.freeze, frozen);
+        if (frozen) v.freeze.text = Mathf.CeilToInt(me.FrozenRemaining).ToString();
+
+        v.speed.text = v.slot.parkour && !me.Eliminated ? $"{v.slot.parkour.HorizontalSpeed * 3.6f:0} km/h" : "";
+
+        Show(v.crosshair, !me.Eliminated);
+        if (v.slot.cam && !me.Eliminated)
+        {
+            var target = Slap.FindTarget(me, v.slot.cam.transform.position, v.slot.cam.transform.forward);
+            bool tagable = target != null && me.IsIt && !target.IsIt && !me.IsFrozen;
+            v.crosshair.EnableInClassList("target", tagable);
+            v.crosshair.EnableInClassList("target-free", target != null && !tagable);
+        }
+        v.hitmarker.EnableInClassList("show", v.slap != null && Time.time - v.slap.LastHitTime < 0.12f);
+    }
+
+    static TagRunner Nearest(TagRunner from, System.Func<TagRunner, bool> pred, out float dist)
+    {
+        TagRunner best = null;
+        dist = float.MaxValue;
+        foreach (var r in TagRunner.All)
+        {
+            if (r == from || r.Eliminated || !pred(r)) continue;
+            float d = Vector3.Distance(r.transform.position, from.transform.position);
+            if (d < dist) { dist = d; best = r; }
+        }
+        return best;
+    }
+
+    // ---------------------------------------------------------------- Scores
+
+    void UpdateScores()
+    {
+        var mode = manager.Mode;
+        scoreTitle.text = mode == GameMode.Classique ? "TEMPS PASSÉ CHAT · LE PLUS HAUT PERD"
+            : mode == GameMode.Contamination ? "TEMPS DE SURVIE · LE PLUS HAUT GAGNE"
+            : "BOMBE · LE DERNIER DEBOUT GAGNE";
+        var rank = manager.Ranking();
+
+        while (scoreRowPool.Count < rank.Count)
+        {
+            var row = V("score-row");
+            var dot = V("dot");
+            var name = L("", "score-name");
+            var val = L("", "score-val");
+            row.Add(dot);
+            row.Add(name);
+            row.Add(val);
+            IgnorePicking(row);
+            scoreRows.Add(row);
+            scoreRowPool.Add((row, dot, name, val));
+        }
+        for (int i = 0; i < scoreRowPool.Count; i++)
+        {
+            var e = scoreRowPool[i];
+            bool used = i < rank.Count;
+            Show(e.row, used);
+            if (!used) continue;
+            var r = rank[i];
+            e.dot.style.backgroundColor = r.IsIt ? new Color(1f, 0.23f, 0.19f) : r.baseColor;
+            string suffix = r.Eliminated ? "  · éliminé" : r.IsIt ? (mode == GameMode.Bombe ? "  · bombe" : mode == GameMode.Classique ? "  · chat" : "  · contaminé") : "";
+            e.name.text = $"{i + 1}. {manager.NameOf(r)}{suffix}";
+            e.val.text = mode == GameMode.Bombe ? (r.Eliminated ? "—" : "en vie") : $"{(mode == GameMode.Classique ? r.ItTime : r.FreeTime):0} s";
+            e.row.EnableInClassList("me", r.IsLocalHuman);
+            e.row.EnableInClassList("it", r.IsIt);
+            e.row.EnableInClassList("out", r.Eliminated);
+        }
+    }
+
+    // ---------------------------------------------------------------- Noms au-dessus des têtes
+
+    void UpdateNameTags()
+    {
+        int used = 0;
+        if (root.panel != null && !manager.HideNames)
+        {
+            foreach (var s in manager.Locals)
+            {
+                if (s.cam == null) continue;
+                Rect px = s.cam.pixelRect;
+                foreach (var r in TagRunner.All)
+                {
+                    if (r == s.runner || r.Eliminated) continue;
+                    float lift = r.look.sign && r.signText.Length > 0 ? 3.05f : 2.35f;
+                    Vector3 sp = s.cam.WorldToScreenPoint(r.transform.position + Vector3.up * lift);
+                    if (sp.z <= 0.5f || sp.z > 45f) continue;
+                    if (!px.Contains(new Vector2(sp.x, sp.y))) continue;
+
+                    Vector2 p = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(sp.x, Screen.height - sp.y));
+                    Label tag;
+                    if (used < tagPool.Count) tag = tagPool[used];
+                    else
+                    {
+                        tag = L("", "nametag");
+                        tag.pickingMode = PickingMode.Ignore;
+                        tagsRoot.Add(tag);
+                        tagPool.Add(tag);
+                    }
+                    used++;
+                    if (tag.text != r.displayName) tag.text = r.displayName;
+                    tag.EnableInClassList("it", r.IsIt);
+                    tag.style.left = p.x;
+                    tag.style.top = p.y;
+                    float k = Mathf.Clamp(1.4f - sp.z / 40f, 0.6f, 1.2f);
+                    tag.style.scale = new Scale(new Vector3(k, k, 1f));
+                    Show(tag, true);
+                }
+            }
+        }
+        for (int i = used; i < tagPool.Count; i++) Show(tagPool[i], false);
+    }
+
+    // ---------------------------------------------------------------- Pause, menu en ligne, résultats
+
+    VisualElement pausePage, onlineMenuPage, resultsPage, resultsList;
+    Label resultsHeadline, resultsWait;
+    Button resultsReplay, resultsMenu;
+    float nextResults;
+
+    void BuildOverlays()
+    {
+        pausePage = SmallMenu("Pause",
+            B("Reprendre", () => manager.Resume(), "btn-primary"),
+            B("Menu principal", () => manager.StopSession(), "btn-ghost"));
+        onlineMenuPage = SmallMenu("Menu",
+            B("Reprendre", () => manager.Resume(), "btn-primary"),
+            B("Quitter la partie", () => manager.StopSession(), "btn-ghost"));
+        resultsPage = BuildResults();
+        overlayLayer.Add(pausePage);
+        overlayLayer.Add(onlineMenuPage);
+        overlayLayer.Add(resultsPage);
+        Show(pausePage, false);
+        Show(onlineMenuPage, false);
+        Show(resultsPage, false);
+    }
+
+    VisualElement SmallMenu(string title, params Button[] buttons)
+    {
+        var page = V("screen-center");
+        var p = V("panel panel-small");
+        page.Add(p);
+        var t = L(title, "h1");
+        t.style.unityTextAlign = TextAnchor.MiddleCenter;
+        p.Add(t);
+        foreach (var b in buttons) p.Add(b);
+        return page;
+    }
+
+    VisualElement BuildResults()
+    {
+        var page = V("screen-center");
+        var p = V("panel");
+        p.style.width = 1000;
+        page.Add(p);
+        p.Add(L("Fin de la manche", "h1"));
+        resultsHeadline = L("", "result-headline");
+        p.Add(resultsHeadline);
+        resultsList = V();
+        p.Add(resultsList);
+        resultsWait = L("En attente de l'hôte pour la prochaine manche…", "muted");
+        resultsWait.style.marginTop = 12;
+        p.Add(resultsWait);
+        resultsMenu = B("Menu principal", () => manager.StopSession(), "btn-ghost");
+        resultsReplay = B("Rejouer", () => manager.ResetRound(), "btn-primary");
+        p.Add(Footer(resultsMenu, resultsReplay));
+        return page;
+    }
+
+    void UpdateOverlays()
+    {
+        var ph = manager.Phase;
+        Show(pausePage, ph == GamePhase.Playing && manager.Paused);
+        Show(onlineMenuPage, ph == GamePhase.Playing && manager.ShowOnlineMenu);
+        Show(resultsPage, ph == GamePhase.Over);
+        if (ph == GamePhase.Over && Time.time >= nextResults)
+        {
+            nextResults = Time.time + 0.5f;
+            FillResults();
+        }
+    }
+
+    void FillResults()
+    {
+        var mode = manager.Mode;
+        var rank = manager.Ranking();
+        resultsHeadline.text = manager.ResultsHeadline();
+        resultsHeadline.style.color = mode == GameMode.Classique ? new Color(0.85f, 0.12f, 0.1f) : Dark;
+
+        resultsList.Clear();
+        bool anySurvivor = rank.Any(r => !r.IsIt);
+        for (int i = 0; i < rank.Count; i++)
+        {
+            var r = rank[i];
+            var row = V("rank-row");
+            row.EnableInClassList("me", r.IsLocalHuman);
+            string medal = i == 0 ? " gold" : i == 1 ? " silver" : i == 2 ? " bronze" : "";
+            row.Add(L($"{i + 1}", "rank-num" + medal));
+            var dot = V("dot");
+            dot.style.backgroundColor = r.baseColor;
+            row.Add(dot);
+            row.Add(L(r.displayName, "rank-name"));
+
+            string stat;
+            if (mode == GameMode.Classique)
+            {
+                if (i == rank.Count - 1 && rank.Count > 1) row.Add(L("PERDANT", "badge lose"));
+                else if (i == 0) row.Add(L("GAGNANT", "badge win"));
+                stat = $"chat {r.ItTime:0} s · {r.TagsMade} claque(s)";
+            }
+            else if (mode == GameMode.Contamination)
+            {
+                if (!r.IsIt) row.Add(L("SURVIVANT", "badge win"));
+                else if (!anySurvivor && i == 0) row.Add(L("DERNIER SURVIVANT", "badge win"));
+                stat = $"{r.FreeTime:0} s de survie · {r.TagsMade} contamination(s)";
+            }
+            else
+            {
+                if (!r.Eliminated) row.Add(L("DERNIER DEBOUT", "badge win"));
+                else if (i == rank.Count - 1) row.Add(L("PREMIER À EXPLOSER", "badge lose"));
+                stat = r.Eliminated ? $"éliminé · bombe tenue {r.ItTime:0} s" : $"bombe tenue {r.ItTime:0} s · {r.TagsMade} passe(s)";
+            }
+            var s = L(stat, "rank-stat");
+            s.style.marginLeft = 18;
+            row.Add(s);
+            resultsList.Add(row);
+        }
+
+        bool authority = manager.IsAuthority;
+        Show(resultsReplay, authority);
+        Show(resultsWait, !authority);
+        resultsMenu.text = authority ? "Menu principal" : "Quitter la partie";
+    }
+}

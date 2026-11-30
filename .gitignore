@@ -1,0 +1,32 @@
+# Dossiers générés par Unity (recréés automatiquement à l'ouverture)
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+
+# Jeu compilé (trop lourd pour le dépôt : on le recrée avec le menu Jeu du Chat)
+/[Bb]uild/
+/[Bb]uilds/
+
+# Fichiers d'éditeur et de solution générés
+.vscode/
+.vs/
+*.csproj
+*.sln
+*.slnx
+*.suo
+*.user
+*.pidb
+*.booproj
+*.unityproj
+*.pdb
+*.mdb
+
+# Divers
+*.apk
+*.aab
+crashlytics-build.properties
+.DS_Store
+Thumbs.db

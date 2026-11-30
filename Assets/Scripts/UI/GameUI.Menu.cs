@@ -1,0 +1,536 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+/// <summary>Écrans de menu : titre, partie sur ce PC, en ligne, salon, options.</summary>
+public partial class GameUI
+{
+    enum MenuPage { Title, Play, Online, Lobby, Options, Character }
+
+    MenuPage current = MenuPage.Title;
+    readonly Dictionary<MenuPage, VisualElement> pages = new Dictionary<MenuPage, VisualElement>();
+    readonly List<Action> menuRefreshers = new List<Action>();
+
+    static readonly float[] Durations = { 120f, 180f, 300f, 480f };
+
+    TextField pseudoField, ipField, portHostField, portJoinField;
+    VisualElement devicesBox;
+    float nextDeviceRefresh;
+
+    VisualElement lobbyHostBox, lobbyWaitRow, lobbySpinner, lobbyPlayers, lobbySettings;
+    Label lobbyTitle, lobbyAddress, lobbyStatus;
+    Button lobbyStart;
+    int lobbyHash = -1;
+    List<string> hostIps;
+
+    void BuildMenus()
+    {
+        pages[MenuPage.Title] = BuildTitle();
+        pages[MenuPage.Play] = BuildPlay();
+        pages[MenuPage.Online] = BuildOnline();
+        pages[MenuPage.Lobby] = BuildLobby();
+        pages[MenuPage.Options] = BuildOptions();
+        pages[MenuPage.Character] = BuildCharacterPage();
+        foreach (var p in pages.Values) menuLayer.Add(p);
+        Go(MenuPage.Title);
+    }
+
+    void Go(MenuPage page)
+    {
+        current = page;
+        foreach (var kv in pages) Show(kv.Value, kv.Key == page);
+        if (page == MenuPage.Title && pseudoField != null) pseudoField.SetValueWithoutNotify(manager.PlayerName);
+        SetPreviewActive(page == MenuPage.Character);
+    }
+
+    void UpdateMenus()
+    {
+        if (manager.Phase == GamePhase.Lobby && current != MenuPage.Lobby) Go(MenuPage.Lobby);
+        if (manager.Phase == GamePhase.Menu && current == MenuPage.Lobby) Go(MenuPage.Online);
+
+        foreach (var r in menuRefreshers) r();
+        if (current == MenuPage.Play && Time.time >= nextDeviceRefresh)
+        {
+            nextDeviceRefresh = Time.time + 0.5f;
+            RefreshDevices();
+        }
+        if (current == MenuPage.Lobby) UpdateLobby();
+        if (current == MenuPage.Character) UpdateCharacterPage();
+    }
+
+    // ---------------------------------------------------------------- Écran titre
+
+    VisualElement BuildTitle()
+    {
+        var page = V("layer title-shade");
+        var side = V("title-side");
+        page.Add(side);
+
+        var logoImg = V("logo-img");
+        if (logo != null) logoImg.style.backgroundImage = logo;
+        side.Add(logoImg);
+        side.Add(L("PARKOUR · CLAQUES · BOMBE", "logo-sub"));
+
+        var row = V("pseudo-row");
+        var lbl = L("Pseudo", "setting-label");
+        lbl.style.width = 140;
+        row.Add(lbl);
+        pseudoField = new TextField { maxLength = 16, value = manager.PlayerName };
+        pseudoField.AddToClassList("field");
+        pseudoField.AddToClassList("grow");
+        pseudoField.RegisterValueChangedCallback(e => manager.PlayerName = NetSession.Clean(e.newValue));
+        row.Add(pseudoField);
+        side.Add(row);
+
+        side.Add(B("Jouer sur ce PC", () => Go(MenuPage.Play), "btn-primary"));
+        side.Add(B("Jouer en ligne", () => Go(MenuPage.Online)));
+        side.Add(B("Personnage", () => Go(MenuPage.Character)));
+        side.Add(B("Options", () => Go(MenuPage.Options)));
+        side.Add(B("Quitter", () => { SaveUiPrefs(); Application.Quit(); }, "btn-ghost"));
+        side.Add(L("Version 0.4", "version"));
+        return page;
+    }
+
+    // ---------------------------------------------------------------- Blocs de réglages réutilisables
+
+    VisualElement ModeCards(Func<bool> editable)
+    {
+        var cards = V("cards");
+        cards.Add(ModeCard(GameMode.Classique, "MODE 1", "Chat classique",
+            "Le chat transmet son rôle d'une claque. À la fin, celui qui a été chat le plus longtemps perd.", editable));
+        cards.Add(ModeCard(GameMode.Contamination, "MODE 2", "Contamination",
+            "Chaque claque d'un chat contamine un survivant, qui chasse à son tour. Le dernier survivant gagne.", editable));
+        cards.Add(ModeCard(GameMode.Bombe, "MODE 3", "Bombe",
+            "Le porteur de la bombe a 30 secondes pour la refiler d'une claque. Sinon il explose et regarde la suite. Le dernier debout gagne.", editable));
+        return cards;
+    }
+
+    VisualElement ModeCard(GameMode mode, string tag, string title, string text, Func<bool> editable)
+    {
+        var c = V("card");
+        c.Add(L(tag, "card-tag"));
+        c.Add(L(title, "card-title"));
+        c.Add(L(text, "card-text"));
+        Action select = () => { if (editable()) manager.Mode = mode; };
+        c.RegisterCallback<ClickEvent>(_ => select());
+        c.focusable = true;
+        c.userData = select;
+        menuRefreshers.Add(() =>
+        {
+            c.EnableInClassList("selected", manager.Mode == mode);
+            c.EnableInClassList("locked", !editable());
+        });
+        return c;
+    }
+
+    VisualElement Seg<T>(string label, IEnumerable<T> values, Func<T, string> name, Func<T> get, Action<T> set, Func<bool> editable)
+    {
+        var row = V("setting");
+        row.Add(L(label, "setting-label"));
+        var seg = V("seg");
+        row.Add(seg);
+        foreach (var v in values)
+        {
+            var val = v;
+            Action act = () => { if (editable()) set(val); };
+            var b = new Button(act) { text = name(val), userData = act };
+            b.AddToClassList("seg-btn");
+            seg.Add(b);
+            menuRefreshers.Add(() =>
+            {
+                bool sel = EqualityComparer<T>.Default.Equals(get(), val);
+                b.EnableInClassList("selected", sel);
+                b.SetEnabled(editable() || sel);
+            });
+        }
+        return row;
+    }
+
+    VisualElement Stepper(string label, Func<int> get, Action<int> set, int min, int max, Func<bool> editable)
+    {
+        var row = V("setting");
+        row.Add(L(label, "setting-label"));
+        Action dec = () => { if (editable()) set(Mathf.Max(min, get() - 1)); };
+        var minus = new Button(dec) { text = "-", userData = dec };
+        minus.AddToClassList("seg-btn");
+        var value = L("", "stepper-value");
+        Action inc = () => { if (editable()) set(Mathf.Min(max, get() + 1)); };
+        var plus = new Button(inc) { text = "+", userData = inc };
+        plus.AddToClassList("seg-btn");
+        row.Add(minus);
+        row.Add(value);
+        row.Add(plus);
+        menuRefreshers.Add(() =>
+        {
+            value.text = get().ToString();
+            minus.SetEnabled(editable() && get() > min);
+            plus.SetEnabled(editable() && get() < max);
+        });
+        return row;
+    }
+
+    VisualElement SliderRow(string label, float min, float max, Func<float> get, Action<float> set, Func<float, string> fmt)
+    {
+        var row = V("setting");
+        row.Add(L(label, "setting-label"));
+        var s = new Slider(min, max) { value = get() };
+        s.AddToClassList("slider");
+        var value = L(fmt(get()), "slider-value");
+        s.RegisterValueChangedCallback(e =>
+        {
+            set(e.newValue);
+            value.text = fmt(e.newValue);
+        });
+        row.Add(s);
+        row.Add(value);
+        return row;
+    }
+
+    VisualElement FieldRow(string label, string initial, int maxLength, out TextField field)
+    {
+        var row = V("setting");
+        var l = L(label, "setting-label");
+        l.style.width = 170;
+        row.Add(l);
+        field = new TextField { maxLength = maxLength, value = initial };
+        field.AddToClassList("field");
+        field.AddToClassList("grow");
+        row.Add(field);
+        return row;
+    }
+
+    VisualElement Footer(params Button[] buttons)
+    {
+        var f = V("footer");
+        foreach (var b in buttons) f.Add(b);
+        return f;
+    }
+
+    VisualElement MapCards(Func<bool> editable)
+    {
+        var cards = V("cards");
+        for (int i = 0; i < MapLibrary.Count; i++)
+        {
+            int id = i;
+            var c = V("card card-compact");
+            c.Add(L(MapLibrary.Tags[i], "card-tag"));
+            c.Add(L(MapLibrary.Names[i], "card-title"));
+            c.Add(L(MapLibrary.Descriptions[i], "card-text"));
+            Action pick = () => { if (editable()) manager.SetMap(id); };
+            c.RegisterCallback<ClickEvent>(_ => pick());
+            c.focusable = true;
+            c.userData = pick;
+            menuRefreshers.Add(() =>
+            {
+                c.EnableInClassList("selected", manager.MapId == id);
+                c.EnableInClassList("locked", !editable());
+            });
+            cards.Add(c);
+        }
+        return cards;
+    }
+
+    /// <summary>Cartes sur deux lignes (pour la colonne étroite du salon).</summary>
+    VisualElement MapCardsGrid(Func<bool> editable)
+    {
+        var all = MapCards(editable);
+        var grid = V();
+        var cards = all.Children().ToList();
+        for (int i = 0; i < cards.Count; i += 2)
+        {
+            var line = V("cards");
+            line.style.marginBottom = 12;
+            line.Add(cards[i]);
+            if (i + 1 < cards.Count) line.Add(cards[i + 1]);
+            grid.Add(line);
+        }
+        return grid;
+    }
+
+    /// <summary>Durée et bots sur une seule ligne.</summary>
+    VisualElement SettingsRow(Func<bool> editable)
+    {
+        var row = V("row");
+        row.style.flexWrap = Wrap.Wrap;
+        var d = DurationSeg(editable);
+        d.style.marginRight = 40;
+        row.Add(d);
+        var b = BotsStepper(editable);
+        b.Q<Label>(className: "setting-label").style.width = 90;
+        row.Add(b);
+
+        // Option de lancement : pseudos cachés pendant la partie (révélés au classement final)
+        var wrap = V();
+        wrap.Add(row);
+        wrap.Add(Seg("Pseudos en partie", new[] { false, true }, v => v ? "Cachés" : "Affichés",
+            () => manager.HideNames, v => manager.HideNames = v, editable));
+        return wrap;
+    }
+
+    VisualElement DurationSeg(Func<bool> editable) =>
+        Seg("Durée", Durations, d => $"{d / 60f:0} min", () => manager.RoundLength, d => manager.RoundLength = d, editable);
+
+    VisualElement BotsStepper(Func<bool> editable) =>
+        Stepper("Bots", () => manager.BotCount, v => manager.BotCount = v, 0, 10, editable);
+
+    // ---------------------------------------------------------------- Partie sur ce PC
+
+    VisualElement BuildPlay()
+    {
+        var page = V("screen-center");
+        var p = V("panel panel-wide");
+        page.Add(p);
+
+        p.Add(L("Partie sur ce PC", "h1"));
+        p.Add(L("MODE DE JEU", "h2"));
+        p.Add(ModeCards(() => true));
+        p.Add(L("CARTE", "h2"));
+        p.Add(MapCards(() => true));
+
+        p.Add(L("RÉGLAGES", "h2"));
+        p.Add(Seg("Joueurs sur ce PC", new[] { 1, 2, 3, 4 }, n => n == 1 ? "Seul" : $"{n} joueurs",
+            () => manager.LocalPlayerCount, n => manager.LocalPlayerCount = n, () => true));
+        devicesBox = V("chips");
+        devicesBox.style.marginLeft = 260;
+        p.Add(devicesBox);
+        p.Add(SettingsRow(() => true));
+
+        p.Add(Footer(
+            B("Retour", () => Go(MenuPage.Title), "btn-ghost"),
+            B("Lancer la partie", () => { SaveUiPrefs(); manager.StartLocal(manager.LocalPlayerCount); }, "btn-primary")));
+        return page;
+    }
+
+    void RefreshDevices()
+    {
+        devicesBox.Clear();
+        var names = Input.GetJoystickNames();
+        bool PadOk(int pad) => pad - 1 < names.Length && !string.IsNullOrEmpty(names[pad - 1]);
+
+        int n = manager.LocalPlayerCount;
+        if (n == 1)
+        {
+            devicesBox.Add(L("Toi : clavier + souris" + (PadOk(1) ? " ou manette 1" : ""), "chip ok"));
+            return;
+        }
+        devicesBox.Add(L("J1 : clavier + souris", "chip ok"));
+        for (int i = 1; i < n; i++)
+        {
+            bool ok = PadOk(i);
+            devicesBox.Add(L($"J{i + 1} : manette {i}{(ok ? "" : " (non branchée)")}", ok ? "chip ok" : "chip bad"));
+        }
+    }
+
+    // ---------------------------------------------------------------- En ligne
+
+    VisualElement BuildOnline()
+    {
+        var page = V("screen-center");
+        var p = V("panel panel-wide");
+        page.Add(p);
+
+        p.Add(L("Jouer en ligne", "h1"));
+        p.Add(L("Un joueur héberge la partie, les autres la rejoignent avec son adresse IP. Les bots complètent les places libres.", "muted"));
+
+        var cols = V("columns");
+        cols.style.marginTop = 22;
+        cols.style.marginLeft = -12;
+        cols.style.marginRight = -12;
+        p.Add(cols);
+
+        var host = V("column");
+        host.Add(L("HÉBERGER", "h2"));
+        host.Add(L("Crée un salon : tu choisis le mode et tu lances quand tout le monde est là.", "muted"));
+        host.Add(FieldRow("Port", manager.PortText, 5, out portHostField));
+        var create = B("Créer le salon", () =>
+        {
+            manager.PortText = portHostField.value;
+            SaveUiPrefs();
+            manager.StartHost(ParsePort(portHostField.value), manager.PlayerName);
+        }, "btn-primary");
+        create.style.marginTop = 20;
+        host.Add(create);
+        cols.Add(host);
+
+        var join = V("column");
+        join.Add(L("REJOINDRE", "h2"));
+        join.Add(L("Entre l'adresse affichée dans le salon de l'hôte.", "muted"));
+        join.Add(FieldRow("Adresse IP", manager.JoinAddress, 64, out ipField));
+        join.Add(FieldRow("Port", manager.PortText, 5, out portJoinField));
+        var go = B("Rejoindre", () =>
+        {
+            manager.JoinAddress = ipField.value.Trim();
+            manager.PortText = portJoinField.value;
+            SaveUiPrefs();
+            manager.JoinGame(manager.JoinAddress, ParsePort(portJoinField.value), manager.PlayerName);
+        }, "btn-primary");
+        go.style.marginTop = 20;
+        join.Add(go);
+        cols.Add(join);
+
+        p.Add(Footer(B("Retour", () => Go(MenuPage.Title), "btn-ghost")));
+        return page;
+    }
+
+    static string QualityName(int i)
+    {
+        string n = QualitySettings.names[i];
+        switch (n)
+        {
+            case "Very Low": return "Très basse";
+            case "Low": return "Basse";
+            case "Medium": return "Moyenne";
+            case "High": return "Haute";
+            case "Very High": return "Très haute";
+            default: return n;
+        }
+    }
+
+    static int ParsePort(string text) =>
+        int.TryParse(text, out int p) && p > 0 && p < 65536 ? p : NetSession.DefaultPort;
+
+    // ---------------------------------------------------------------- Salon
+
+    VisualElement BuildLobby()
+    {
+        var page = V("screen-center");
+        var p = V("panel panel-xwide");
+        page.Add(p);
+
+        lobbyTitle = L("Salon", "h1");
+        p.Add(lobbyTitle);
+
+        // Deux colonnes : à gauche l'adresse et les joueurs, à droite les réglages de la partie
+        var cols = V("row");
+        cols.style.alignItems = Align.FlexStart;
+        var left = V();
+        left.style.width = 560;
+        left.style.marginRight = 40;
+        var right = V("grow");
+        cols.Add(left);
+        cols.Add(right);
+        p.Add(cols);
+        var host = left;
+
+        lobbyHostBox = V();
+        lobbyHostBox.Add(L("Donne cette adresse à tes amis :", "muted"));
+        var box = V("address-box row spread");
+        lobbyAddress = L("", "address");
+        box.Add(lobbyAddress);
+        box.Add(B("Copier", () =>
+        {
+            GUIUtility.systemCopyBuffer = hostIps != null && hostIps.Count > 0 ? $"{hostIps[0]}:{manager.Net?.Port}" : "";
+            manager.ShowStatus("Adresse copiée !");
+        }, "btn-small"));
+        lobbyHostBox.Add(box);
+        lobbyHostBox.Add(L("Même box ou même Wi-Fi : ça marche directement. Par Internet : ouvre le port UDP sur ta box, ou utilisez un réseau virtuel (Radmin VPN, ZeroTier).", "muted"));
+        host.Add(lobbyHostBox);
+
+        lobbyWaitRow = V("row");
+        lobbyWaitRow.style.marginTop = 10;
+        lobbySpinner = V("spinner");
+        lobbyWaitRow.Add(lobbySpinner);
+        lobbyStatus = L("", "h2");
+        lobbyStatus.style.whiteSpace = WhiteSpace.Normal;
+        lobbyStatus.style.flexShrink = 1;
+        lobbyWaitRow.Add(lobbyStatus);
+        host.Add(lobbyWaitRow);
+
+        host.Add(L("JOUEURS", "h2"));
+        lobbyPlayers = V("player-list");
+        host.Add(lobbyPlayers);
+
+        Func<bool> isHost = () => manager.Session == SessionType.Host;
+        lobbySettings = V();
+        var modeTitle = L("MODE DE JEU", "h2");
+        modeTitle.style.marginTop = 0;
+        lobbySettings.Add(modeTitle);
+        lobbySettings.Add(ModeCards(isHost));
+        lobbySettings.Add(L("CARTE", "h2"));
+        lobbySettings.Add(MapCardsGrid(isHost));
+        lobbySettings.Add(SettingsRow(isHost));
+        right.Add(lobbySettings);
+
+        lobbyStart = B("Lancer la partie", () => { SaveUiPrefs(); manager.BeginOnlineRound(); }, "btn-primary");
+        p.Add(Footer(B("Quitter le salon", () => manager.StopSession(), "btn-ghost"), lobbyStart));
+        return page;
+    }
+
+    void UpdateLobby()
+    {
+        bool host = manager.Session == SessionType.Host;
+        var net = manager.Net;
+        bool connected = net != null && net.Connected;
+
+        lobbyTitle.text = host ? "Ton salon" : "Salon";
+        Show(lobbyHostBox, host);
+        Show(lobbyStart, host);
+        Show(lobbyWaitRow, !host);
+        Show(lobbySpinner, !host);
+        lobbyStatus.text = connected ? "Connecté ! En attente que l'hôte lance la partie…" : $"Connexion à {manager.JoinAddress}…";
+        lobbySpinner.style.rotate = new Rotate(new Angle(Time.time * 300f, AngleUnit.Degree));
+        Show(lobbySettings, host || connected);
+
+        if (host && net != null)
+        {
+            if (hostIps == null) hostIps = NetSession.LocalAddresses();
+            lobbyAddress.text = hostIps.Count > 0 ? string.Join("    ", hostIps.Select(ip => $"{ip}:{net.Port}")) : "(aucune adresse réseau trouvée)";
+        }
+
+        List<string> names = host && net != null
+            ? new[] { net.LocalName }.Concat(net.Peers.Select(x => x.name)).ToList()
+            : manager.lobbyNames.ToList();
+        List<int> looks = host && net != null
+            ? new[] { manager.PlayerLook.Pack() }.Concat(net.Peers.Select(x => x.look)).ToList()
+            : manager.lobbyLooks.ToList();
+        int hash = (string.Join("|", names) + string.Join(",", looks)).GetHashCode();
+        if (hash == lobbyHash) return;
+        lobbyHash = hash;
+
+        lobbyPlayers.Clear();
+        for (int i = 0; i < names.Count; i++)
+        {
+            var card = V("player-card");
+            var dot = V("dot");
+            dot.style.backgroundColor = i < looks.Count ? CharacterLook.Unpack(looks[i]).BodyColor : RunnerFactory.Palette[i % RunnerFactory.Palette.Length];
+            card.Add(dot);
+            card.Add(L(names[i], "strong"));
+            if (i == 0)
+            {
+                var tag = L("HÔTE", "badge win");
+                card.Add(tag);
+            }
+            lobbyPlayers.Add(card);
+        }
+        if (names.Count == 0) lobbyPlayers.Add(L("…", "muted"));
+    }
+
+    // ---------------------------------------------------------------- Options
+
+    VisualElement BuildOptions()
+    {
+        var page = V("screen-center");
+        var p = V("panel panel-wide");
+        page.Add(p);
+
+        p.Add(L("Options", "h1"));
+        p.Add(L("CONTRÔLES", "h2"));
+        p.Add(SliderRow("Sensibilité souris", 0.5f, 6f, () => KeyboardMouseInput.Sensitivity, v => KeyboardMouseInput.Sensitivity = v, v => v.ToString("0.0")));
+        p.Add(SliderRow("Sensibilité manette", 60f, 400f, () => GamepadInput.LookSpeed, v => GamepadInput.LookSpeed = v, v => v.ToString("0")));
+
+        p.Add(L("AFFICHAGE ET SON", "h2"));
+        p.Add(SliderRow("Champ de vision", 60f, 110f, () => PlayerParkour.FovSetting, v => PlayerParkour.FovSetting = v, v => $"{v:0}°"));
+        p.Add(SliderRow("Volume", 0f, 1f, () => AudioListener.volume, v => AudioListener.volume = v, v => $"{v * 100f:0} %"));
+        p.Add(Seg("Qualité", Enumerable.Range(0, QualitySettings.names.Length), QualityName,
+            () => QualitySettings.GetQualityLevel(), i => QualitySettings.SetQualityLevel(i, true), () => true));
+        p.Add(Seg("Fenêtre", new[] { true, false }, b => b ? "Plein écran" : "Fenêtré",
+            () => Screen.fullScreen, b => Screen.fullScreen = b, () => true));
+        p.Add(Seg("Aide en jeu", new[] { true, false }, b => b ? "Affichée" : "Cachée",
+            () => helpVisible, b => helpVisible = b, () => true));
+
+        p.Add(Footer(B("Retour", () => { SaveUiPrefs(); Go(MenuPage.Title); }, "btn-primary")));
+        return page;
+    }
+}
