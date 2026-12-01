@@ -21,28 +21,35 @@ public abstract class PlayerInputSource
 public class KeyboardMouseInput : PlayerInputSource
 {
     public static float Sensitivity = 2.2f;
+
+    static bool IsMouse(GameAction a)
+    {
+        var k = Bindings.Get(a, 0);
+        return k >= KeyCode.Mouse0 && k <= KeyCode.Mouse6;
+    }
     public override bool UsesMouse => true;
     public override string Label => "Clavier + souris";
 
     public override void Poll(float dt)
     {
+        // Touches personnalisables (écran Options > Touches)
         float x = 0f, y = 0f;
-        // Compatible AZERTY (ZQSD) et QWERTY (WASD)
-        if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.Z) || Input.GetKey(KeyCode.UpArrow)) y += 1f;
-        if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) y -= 1f;
-        if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.Q) || Input.GetKey(KeyCode.LeftArrow)) x -= 1f;
-        if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) x += 1f;
+        if (Bindings.Held(GameAction.Avancer)) y += 1f;
+        if (Bindings.Held(GameAction.Reculer)) y -= 1f;
+        if (Bindings.Held(GameAction.Gauche)) x -= 1f;
+        if (Bindings.Held(GameAction.Droite)) x += 1f;
         Move = new Vector2(x, y);
 
         bool locked = Cursor.lockState == CursorLockMode.Locked;
         Look = locked ? new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")) * Sensitivity : Vector2.zero;
 
-        JumpDown = Input.GetKeyDown(KeyCode.Space);
-        JumpHeld = Input.GetKey(KeyCode.Space);
-        Sprint = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-        CrouchHeld = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C);
-        CrouchDown = Input.GetKeyDown(KeyCode.LeftControl) || Input.GetKeyDown(KeyCode.C);
-        SlapDown = locked && Input.GetMouseButtonDown(0);
+        JumpDown = Bindings.Down(GameAction.Sauter);
+        JumpHeld = Bindings.Held(GameAction.Sauter);
+        Sprint = Bindings.Held(GameAction.Sprint);
+        CrouchHeld = Bindings.Held(GameAction.Glisser);
+        CrouchDown = Bindings.Down(GameAction.Glisser);
+        // Une touche de souris ne compte que si la souris est capturée (sinon le clic sert à la capturer)
+        SlapDown = Bindings.Down(GameAction.Claque) && (locked || !IsMouse(GameAction.Claque));
     }
 }
 

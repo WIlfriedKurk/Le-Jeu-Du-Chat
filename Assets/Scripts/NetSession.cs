@@ -4,24 +4,35 @@ using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Threading.Tasks;
 using UnityEngine;
 
+/// <summary>Un moyen de transporter les messages : UDP direct (réseau local) ou Unity Relay (code).</summary>
+public interface INetLink
+{
+    /// <summary>Lit les messages reçus. onData(qui, données) ; onClosed(qui) quand une connexion se ferme (null = l'hôte).</summary>
+    void Poll(Action<object, byte[]> onData, Action<object> onClosed);
+    /// <summary>Envoie à un joueur (hôte) ou à l'hôte (client, "to" ignoré).</summary>
+    void Send(object to, byte[] data);
+    void Close();
+}
+
 /// <summary>
-/// Réseau maison en UDP, sans paquet ni service externe.
-/// L'hôte fait tourner la partie (règles, bots) et envoie un état complet 20 fois par seconde.
+/// Session réseau. L'hôte fait tourner la partie (règles, bots) et envoie un état complet 20 fois par seconde.
 /// Chaque client déplace son propre joueur et envoie sa position et ses claques.
+/// Deux façons de se connecter : par code (Unity Relay, marche par Internet sans réglage) ou par adresse IP.
 /// </summary>
 public class NetSession
 {
     public const int DefaultPort = 7777;
     public const int MaxPeers = 7;
     public const byte MsgHello = 1, MsgWelcome = 2, MsgState = 3, MsgSlap = 4, MsgSnapshot = 5, MsgBye = 6;
-    const byte ProtocolVersion = 3;
+    const byte ProtocolVersion = 4;
 
     public class Peer
     {
         public int id;
-        public IPEndPoint ep;
+        public object key;
         public string name;
         public int look;
         public string sign = "";
@@ -33,6 +44,9 @@ public class NetSession
 
     public bool IsHost { get; private set; }
     public bool Connected { get; private set; }
+    public bool Ready => link != null;
+    public bool UsesRelay { get; private set; }
+    public string JoinCode { get; private set; }
     public int MyId { get; private set; } = -1;
     public int Port { get; private set; }
     public string LocalName = "Joueur";
@@ -47,19 +61,66 @@ public class NetSession
     public event Action<BinaryReader> SnapshotReceived;
     public event Action<string> Disconnected;
 
-    UdpClient udp;
-    IPEndPoint hostEp;
+    INetLink link;
     float lastHeard, nextHello;
     int nextPeerId = 1, slapId;
+    bool closed;
 
     // ---------------------------------------------------------------- Démarrage / arrêt
 
+    /// <summary>Héberger par code : Unity Relay crée un salon et renvoie un code à 6 caractères.</summary>
+    public async Task<bool> StartRelayHost(string name)
+    {
+        IsHost = true;
+        UsesRelay = true;
+        LocalName = Clean(name);
+        MyId = 0;
+        try
+        {
+            var (l, code) = await RelayLink.CreateHost(MaxPeers);
+            if (closed) { l.Close(); return false; }
+            link = l;
+            JoinCode = code;
+            return true;
+        }
+        catch (Exception e)
+        {
+            Error = RelayLink.Explain(e);
+            Debug.LogWarning("[Réseau] " + e);
+            return false;
+        }
+    }
+
+    /// <summary>Rejoindre avec le code donné par l'hôte.</summary>
+    public async Task<bool> StartRelayClient(string code, string name)
+    {
+        IsHost = false;
+        UsesRelay = true;
+        LocalName = Clean(name);
+        JoinCode = code.Trim().ToUpperInvariant();
+        try
+        {
+            var l = await RelayLink.Join(JoinCode);
+            if (closed) { l.Close(); return false; }
+            link = l;
+            lastHeard = Time.realtimeSinceStartup;
+            nextHello = 0f;
+            return true;
+        }
+        catch (Exception e)
+        {
+            Error = RelayLink.Explain(e);
+            Debug.LogWarning("[Réseau] " + e);
+            return false;
+        }
+    }
+
+    /// <summary>Héberger par adresse IP (réseau local ou VPN), port UDP.</summary>
     public bool StartHost(int port, string name)
     {
         try
         {
-            udp = new UdpClient(new IPEndPoint(IPAddress.Any, port));
-            Prepare();
+            link = UdpLink.Host(port);
             IsHost = true;
             Port = port;
             LocalName = Clean(name);
@@ -69,7 +130,7 @@ public class NetSession
         catch (Exception e)
         {
             Error = $"Impossible d'ouvrir le port {port} : {e.Message}";
-            udp = null;
+            link = null;
             return false;
         }
     }
@@ -78,14 +139,7 @@ public class NetSession
     {
         try
         {
-            if (!IPAddress.TryParse(host.Trim(), out IPAddress addr))
-            {
-                addr = Array.Find(Dns.GetHostAddresses(host.Trim()), a => a.AddressFamily == AddressFamily.InterNetwork);
-                if (addr == null) throw new Exception("adresse introuvable");
-            }
-            hostEp = new IPEndPoint(addr, port);
-            udp = new UdpClient(0);
-            Prepare();
+            link = UdpLink.Join(host, port);
             IsHost = false;
             Port = port;
             LocalName = Clean(name);
@@ -96,34 +150,23 @@ public class NetSession
         catch (Exception e)
         {
             Error = $"Impossible de rejoindre {host}:{port} : {e.Message}";
-            udp = null;
+            link = null;
             return false;
         }
     }
 
-    void Prepare()
-    {
-        udp.Client.Blocking = false;
-        try
-        {
-            // Évite que Windows coupe la réception après un paquet vers un joueur parti
-            const int SIO_UDP_CONNRESET = -1744830452;
-            udp.Client.IOControl(SIO_UDP_CONNRESET, new byte[] { 0, 0, 0, 0 }, null);
-        }
-        catch { }
-    }
-
     public void Shutdown(bool notify = true)
     {
-        if (udp == null) return;
+        closed = true;
+        if (link == null) return;
         if (notify)
         {
             var bye = new[] { MsgBye };
-            if (IsHost) foreach (var p in Peers) SendTo(bye, p.ep);
-            else if (hostEp != null) SendTo(bye, hostEp);
+            if (IsHost) foreach (var p in Peers) link.Send(p.key, bye);
+            else link.Send(null, bye);
         }
-        try { udp.Close(); } catch { }
-        udp = null;
+        try { link.Close(); } catch { }
+        link = null;
         Connected = false;
         Peers.Clear();
     }
@@ -132,26 +175,28 @@ public class NetSession
 
     public void Poll()
     {
-        if (udp == null) return;
+        if (link == null) return;
         float now = Time.realtimeSinceStartup;
 
-        for (int guard = 0; guard < 256 && udp != null; guard++)
+        link.Poll((from, data) =>
         {
-            int avail;
-            try { avail = udp.Available; } catch { break; }
-            if (avail <= 0) break;
-
-            var ep = new IPEndPoint(IPAddress.Any, 0);
-            byte[] data;
-            try { data = udp.Receive(ref ep); }
-            catch (SocketException) { continue; }
-            catch (ObjectDisposedException) { return; }
-            if (data == null || data.Length == 0) continue;
-
-            try { Handle(data, ep, now); }
+            if (link == null || data == null || data.Length == 0) return;
+            try { Handle(data, from, now); }
             catch (Exception e) { Debug.LogWarning("[Réseau] Paquet ignoré : " + e.Message); }
-        }
-        if (udp == null) return;
+        }, who =>
+        {
+            if (IsHost)
+            {
+                var p = Peers.Find(x => Equals(x.key, who));
+                if (p != null) { Peers.Remove(p); PeerLeft?.Invoke(p); }
+            }
+            else if (link != null)
+            {
+                Shutdown(false);
+                Disconnected?.Invoke(Connected ? "Connexion perdue avec l'hôte." : "Impossible de joindre l'hôte.");
+            }
+        });
+        if (link == null) return;
 
         if (IsHost)
         {
@@ -177,25 +222,27 @@ public class NetSession
                 w.Write(LocalName);
                 w.Write(LocalLook);
                 w.Write(LocalSign ?? "");
-                SendTo(ms.ToArray(), hostEp);
+                link.Send(null, ms.ToArray());
             }
-            if (now - lastHeard > (Connected ? 6f : 10f))
+            if (now - lastHeard > (Connected ? 6f : 12f))
             {
-                string msg = Connected ? "Connexion perdue avec l'hôte." : "Impossible de joindre l'hôte (vérifie l'adresse, le port et le pare-feu).";
+                string msg = Connected ? "Connexion perdue avec l'hôte."
+                    : UsesRelay ? "Impossible de joindre l'hôte (code incorrect ou partie fermée)."
+                    : "Impossible de joindre l'hôte (vérifie l'adresse, le port et le pare-feu).";
                 Shutdown(false);
                 Disconnected?.Invoke(msg);
             }
         }
     }
 
-    void Handle(byte[] data, IPEndPoint ep, float now)
+    void Handle(byte[] data, object from, float now)
     {
         var rd = new BinaryReader(new MemoryStream(data));
         byte type = rd.ReadByte();
 
         if (IsHost)
         {
-            Peer p = Peers.Find(x => x.ep.Equals(ep));
+            Peer p = Peers.Find(x => Equals(x.key, from));
             switch (type)
             {
                 case MsgHello:
@@ -208,7 +255,7 @@ public class NetSession
                     if (p == null)
                     {
                         if (Peers.Count >= MaxPeers) return;
-                        p = new Peer { id = nextPeerId++, ep = ep, name = UniqueName(Clean(name)), look = look, sign = sign, lastHeard = now };
+                        p = new Peer { id = nextPeerId++, key = from, name = UniqueName(Clean(name)), look = look, sign = sign, lastHeard = now };
                         Peers.Add(p);
                         PeerJoined?.Invoke(p);
                     }
@@ -217,7 +264,7 @@ public class NetSession
                     var w = new BinaryWriter(ms);
                     w.Write(MsgWelcome);
                     w.Write((short)p.id);
-                    SendTo(ms.ToArray(), ep);
+                    link.Send(from, ms.ToArray());
                     break;
                 }
                 case MsgState:
@@ -235,12 +282,12 @@ public class NetSession
                     if (p == null) return;
                     p.lastHeard = now;
                     int sid = rd.ReadInt32();
-                    int from = rd.ReadInt16();
+                    int fromId = rd.ReadInt16();
                     int to = rd.ReadInt16();
                     Vector3 push = ReadV3(rd);
                     if (sid <= p.lastSlapId) return; // doublon
                     p.lastSlapId = sid;
-                    PeerSlap?.Invoke(p, from, to, push);
+                    PeerSlap?.Invoke(p, fromId, to, push);
                     break;
                 }
                 case MsgBye:
@@ -254,7 +301,6 @@ public class NetSession
         }
         else
         {
-            if (!ep.Address.Equals(hostEp.Address) || ep.Port != hostEp.Port) return;
             lastHeard = now;
             switch (type)
             {
@@ -275,32 +321,27 @@ public class NetSession
 
     // ---------------------------------------------------------------- Envoi
 
-    void SendTo(byte[] data, IPEndPoint ep)
-    {
-        if (udp == null || ep == null) return;
-        try { udp.Send(data, data.Length, ep); } catch { }
-    }
-
     public void SendToAll(byte[] data)
     {
-        foreach (var p in Peers) SendTo(data, p.ep);
+        if (link == null) return;
+        foreach (var p in Peers) link.Send(p.key, data);
     }
 
     public void SendState(Vector3 pos, float yaw, bool crouched)
     {
-        if (!Connected) return;
+        if (!Connected || link == null) return;
         var ms = new MemoryStream();
         var w = new BinaryWriter(ms);
         w.Write(MsgState);
         WriteV3(w, pos);
         w.Write(yaw);
         w.Write(crouched);
-        SendTo(ms.ToArray(), hostEp);
+        link.Send(null, ms.ToArray());
     }
 
     public void SendSlap(int fromNetId, int toNetId, Vector3 push)
     {
-        if (!Connected) return;
+        if (!Connected || link == null) return;
         var ms = new MemoryStream();
         var w = new BinaryWriter(ms);
         w.Write(MsgSlap);
@@ -309,8 +350,8 @@ public class NetSession
         w.Write((short)toNetId);
         WriteV3(w, push);
         var data = ms.ToArray();
-        SendTo(data, hostEp);
-        SendTo(data, hostEp); // envoyé deux fois : l'UDP peut perdre un paquet
+        link.Send(null, data);
+        link.Send(null, data); // envoyé deux fois : un paquet peut se perdre
     }
 
     public Peer FindPeer(int id) => Peers.Find(p => p.id == id);
@@ -336,11 +377,9 @@ public class NetSession
         return result;
     }
 
-    /// <summary>Adresses IPv4 de ce PC, à donner aux amis qui veulent rejoindre.</summary>
+    /// <summary>Adresses IPv4 de ce PC, à donner aux amis qui veulent rejoindre par adresse IP.</summary>
     public static List<string> LocalAddresses()
     {
-        // Les cartes avec une passerelle (box, Wi-Fi) passent en premier ; les cartes virtuelles
-        // (VirtualBox, Hyper-V, VMware) sont ignorées, sauf les VPN de jeu comme Radmin ou ZeroTier.
         var main = new List<string>();
         var others = new List<string>();
         try
@@ -369,5 +408,75 @@ public class NetSession
         catch { }
         main.AddRange(others);
         return main;
+    }
+}
+
+/// <summary>Transport UDP direct : réseau local, VPN, ou port ouvert sur la box.</summary>
+public class UdpLink : INetLink
+{
+    UdpClient udp;
+    IPEndPoint hostEp;
+    bool isHost;
+
+    public static UdpLink Host(int port)
+    {
+        var l = new UdpLink { udp = new UdpClient(new IPEndPoint(IPAddress.Any, port)), isHost = true };
+        l.Prepare();
+        return l;
+    }
+
+    public static UdpLink Join(string host, int port)
+    {
+        if (!IPAddress.TryParse(host.Trim(), out IPAddress addr))
+        {
+            addr = Array.Find(Dns.GetHostAddresses(host.Trim()), a => a.AddressFamily == AddressFamily.InterNetwork);
+            if (addr == null) throw new Exception("adresse introuvable");
+        }
+        var l = new UdpLink { udp = new UdpClient(0), hostEp = new IPEndPoint(addr, port) };
+        l.Prepare();
+        return l;
+    }
+
+    void Prepare()
+    {
+        udp.Client.Blocking = false;
+        try
+        {
+            // Évite que Windows coupe la réception après un paquet vers un joueur parti
+            const int SIO_UDP_CONNRESET = -1744830452;
+            udp.Client.IOControl(SIO_UDP_CONNRESET, new byte[] { 0, 0, 0, 0 }, null);
+        }
+        catch { }
+    }
+
+    public void Poll(Action<object, byte[]> onData, Action<object> onClosed)
+    {
+        for (int guard = 0; guard < 256 && udp != null; guard++)
+        {
+            int avail;
+            try { avail = udp.Available; } catch { return; }
+            if (avail <= 0) return;
+            var ep = new IPEndPoint(IPAddress.Any, 0);
+            byte[] data;
+            try { data = udp.Receive(ref ep); }
+            catch (SocketException) { continue; }
+            catch (ObjectDisposedException) { return; }
+            if (!isHost && (!ep.Address.Equals(hostEp.Address) || ep.Port != hostEp.Port)) continue;
+            onData(isHost ? ep : null, data);
+        }
+    }
+
+    public void Send(object to, byte[] data)
+    {
+        if (udp == null) return;
+        var ep = isHost ? to as IPEndPoint : hostEp;
+        if (ep == null) return;
+        try { udp.Send(data, data.Length, ep); } catch { }
+    }
+
+    public void Close()
+    {
+        try { udp?.Close(); } catch { }
+        udp = null;
     }
 }

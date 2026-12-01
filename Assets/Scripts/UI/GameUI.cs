@@ -68,6 +68,7 @@ public partial class GameUI : MonoBehaviour
         Go(MenuPage.Play); yield return wait; Snap("2_partie"); yield return wait;
         Go(MenuPage.Online); yield return wait; Snap("3_en_ligne"); yield return wait;
         Go(MenuPage.Options); yield return wait; Snap("4_options"); yield return wait;
+        Go(MenuPage.Keys); yield return wait; Snap("4a_touches"); yield return wait;
         Go(MenuPage.Character); yield return new WaitForSeconds(2f); Snap("4b_personnage"); yield return wait;
         var savedLook = manager.PlayerLook;
         string savedSign = manager.PlayerSign;

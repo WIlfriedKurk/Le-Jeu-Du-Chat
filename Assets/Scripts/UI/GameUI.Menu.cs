@@ -7,7 +7,7 @@ using UnityEngine.UIElements;
 /// <summary>Écrans de menu : titre, partie sur ce PC, en ligne, salon, options.</summary>
 public partial class GameUI
 {
-    enum MenuPage { Title, Play, Online, Lobby, Options, Character }
+    enum MenuPage { Title, Play, Online, Lobby, Options, Character, Keys }
 
     MenuPage current = MenuPage.Title;
     readonly Dictionary<MenuPage, VisualElement> pages = new Dictionary<MenuPage, VisualElement>();
@@ -15,12 +15,12 @@ public partial class GameUI
 
     static readonly float[] Durations = { 120f, 180f, 300f, 480f };
 
-    TextField pseudoField, ipField, portHostField, portJoinField;
+    TextField pseudoField, ipField, portHostField, portJoinField, codeField;
     VisualElement devicesBox;
     float nextDeviceRefresh;
 
     VisualElement lobbyHostBox, lobbyWaitRow, lobbySpinner, lobbyPlayers, lobbySettings;
-    Label lobbyTitle, lobbyAddress, lobbyStatus;
+    Label lobbyTitle, lobbyAddress, lobbyStatus, lobbyHint, lobbyTip;
     Button lobbyStart;
     int lobbyHash = -1;
     List<string> hostIps;
@@ -33,6 +33,7 @@ public partial class GameUI
         pages[MenuPage.Lobby] = BuildLobby();
         pages[MenuPage.Options] = BuildOptions();
         pages[MenuPage.Character] = BuildCharacterPage();
+        pages[MenuPage.Keys] = BuildKeysPage();
         foreach (var p in pages.Values) menuLayer.Add(p);
         Go(MenuPage.Title);
     }
@@ -58,6 +59,7 @@ public partial class GameUI
         }
         if (current == MenuPage.Lobby) UpdateLobby();
         if (current == MenuPage.Character) UpdateCharacterPage();
+        if (current == MenuPage.Keys) UpdateKeysPage();
     }
 
     // ---------------------------------------------------------------- Écran titre
@@ -332,7 +334,7 @@ public partial class GameUI
         page.Add(p);
 
         p.Add(L("Jouer en ligne", "h1"));
-        p.Add(L("Un joueur héberge la partie, les autres la rejoignent avec son adresse IP. Les bots complètent les places libres.", "muted"));
+        p.Add(L("Un joueur crée un salon et reçoit un code. Les autres tapent ce code pour le rejoindre, où qu'ils soient. Les bots complètent les places libres.", "muted"));
 
         var cols = V("columns");
         cols.style.marginTop = 22;
@@ -342,33 +344,69 @@ public partial class GameUI
 
         var host = V("column");
         host.Add(L("HÉBERGER", "h2"));
-        host.Add(L("Crée un salon : tu choisis le mode et tu lances quand tout le monde est là.", "muted"));
-        host.Add(FieldRow("Port", manager.PortText, 5, out portHostField));
-        var create = B("Créer le salon", () =>
-        {
-            manager.PortText = portHostField.value;
-            SaveUiPrefs();
-            manager.StartHost(ParsePort(portHostField.value), manager.PlayerName);
-        }, "btn-primary");
+        host.Add(L("Crée un salon : un code à donner à tes amis s'affiche. Tu choisis le mode et la carte, puis tu lances.", "muted"));
+        var create = B("Créer un salon", () => { SaveUiPrefs(); manager.HostWithCode(); }, "btn-primary");
         create.style.marginTop = 20;
         host.Add(create);
         cols.Add(host);
 
         var join = V("column");
         join.Add(L("REJOINDRE", "h2"));
-        join.Add(L("Entre l'adresse affichée dans le salon de l'hôte.", "muted"));
-        join.Add(FieldRow("Adresse IP", manager.JoinAddress, 64, out ipField));
-        join.Add(FieldRow("Port", manager.PortText, 5, out portJoinField));
-        var go = B("Rejoindre", () =>
+        join.Add(L("Tape le code que l'hôte voit dans son salon.", "muted"));
+        codeField = new TextField { maxLength = 8, value = "" };
+        codeField.AddToClassList("field");
+        codeField.AddToClassList("code-field");
+        codeField.style.marginTop = 14;
+        codeField.RegisterValueChangedCallback(e =>
+        {
+            string up = (e.newValue ?? "").ToUpperInvariant().Replace(" ", "");
+            if (up != e.newValue) codeField.SetValueWithoutNotify(up);
+        });
+        join.Add(codeField);
+        var go = B("Rejoindre", () => { SaveUiPrefs(); manager.JoinWithCode(codeField.value); }, "btn-primary");
+        go.style.marginTop = 14;
+        join.Add(go);
+        cols.Add(join);
+
+        // Option avancée : par adresse IP (réseau local, sans les services Unity)
+        var advToggle = B("Par adresse IP (réseau local) ▾", null, "btn-ghost btn-small");
+        advToggle.style.alignSelf = Align.FlexStart;
+        advToggle.style.marginTop = 14;
+        p.Add(advToggle);
+        var adv = V("row");
+        adv.style.flexWrap = Wrap.Wrap;
+        adv.style.display = DisplayStyle.None;
+        p.Add(adv);
+        Action toggle = () => adv.style.display = adv.style.display == DisplayStyle.None ? DisplayStyle.Flex : DisplayStyle.None;
+        advToggle.clicked += toggle;
+        advToggle.userData = toggle;
+
+        var ipRow = FieldRow("Adresse IP", manager.JoinAddress.Contains(".") ? manager.JoinAddress : "192.168.1.", 64, out ipField);
+        ipRow.style.width = 560;
+        adv.Add(ipRow);
+        var portRow = FieldRow("Port", manager.PortText, 5, out portJoinField);
+        portRow.style.width = 330;
+        portRow.style.marginLeft = 20;
+        adv.Add(portRow);
+        portHostField = portJoinField;
+        var ipButtons = V("row");
+        ipButtons.style.marginTop = 10;
+        var hostIp = B("Héberger par IP", () =>
+        {
+            manager.PortText = portJoinField.value;
+            SaveUiPrefs();
+            manager.StartHost(ParsePort(portJoinField.value), manager.PlayerName);
+        }, "btn-small");
+        hostIp.style.marginRight = 12;
+        ipButtons.Add(hostIp);
+        ipButtons.Add(B("Rejoindre par IP", () =>
         {
             manager.JoinAddress = ipField.value.Trim();
             manager.PortText = portJoinField.value;
             SaveUiPrefs();
             manager.JoinGame(manager.JoinAddress, ParsePort(portJoinField.value), manager.PlayerName);
-        }, "btn-primary");
-        go.style.marginTop = 20;
-        join.Add(go);
-        cols.Add(join);
+        }, "btn-small"));
+        adv.Add(ipButtons);
 
         p.Add(Footer(B("Retour", () => Go(MenuPage.Title), "btn-ghost")));
         return page;
@@ -415,17 +453,20 @@ public partial class GameUI
         var host = left;
 
         lobbyHostBox = V();
-        lobbyHostBox.Add(L("Donne cette adresse à tes amis :", "muted"));
+        lobbyHint = L("Donne ce code à tes amis :", "muted");
+        lobbyHostBox.Add(lobbyHint);
         var box = V("address-box row spread");
         lobbyAddress = L("", "address");
         box.Add(lobbyAddress);
         box.Add(B("Copier", () =>
         {
-            GUIUtility.systemCopyBuffer = hostIps != null && hostIps.Count > 0 ? $"{hostIps[0]}:{manager.Net?.Port}" : "";
-            manager.ShowStatus("Adresse copiée !");
+            var n = manager.Net;
+            GUIUtility.systemCopyBuffer = n != null && n.UsesRelay ? (n.JoinCode ?? "") : hostIps != null && hostIps.Count > 0 ? $"{hostIps[0]}:{n?.Port}" : "";
+            manager.ShowStatus("Copié !");
         }, "btn-small"));
         lobbyHostBox.Add(box);
-        lobbyHostBox.Add(L("Même box ou même Wi-Fi : ça marche directement. Par Internet : ouvre le port UDP sur ta box, ou utilisez un réseau virtuel (Radmin VPN, ZeroTier).", "muted"));
+        lobbyTip = L("", "muted");
+        lobbyHostBox.Add(lobbyTip);
         host.Add(lobbyHostBox);
 
         lobbyWaitRow = V("row");
@@ -467,16 +508,33 @@ public partial class GameUI
         lobbyTitle.text = host ? "Ton salon" : "Salon";
         Show(lobbyHostBox, host);
         Show(lobbyStart, host);
-        Show(lobbyWaitRow, !host);
-        Show(lobbySpinner, !host);
-        lobbyStatus.text = connected ? "Connecté ! En attente que l'hôte lance la partie…" : $"Connexion à {manager.JoinAddress}…";
+        bool hostWaiting = host && net != null && !net.Ready;
+        Show(lobbyWaitRow, !host || hostWaiting);
+        Show(lobbySpinner, !connected);
+        lobbyStatus.text = hostWaiting ? "Création du salon…"
+            : connected ? "Connecté ! En attente que l'hôte lance la partie…"
+            : net != null && net.UsesRelay ? $"Connexion au salon {net.JoinCode}…" : $"Connexion à {manager.JoinAddress}…";
         lobbySpinner.style.rotate = new Rotate(new Angle(Time.time * 300f, AngleUnit.Degree));
         Show(lobbySettings, host || connected);
 
+        Show(lobbyStart, host && net != null && net.Ready);
         if (host && net != null)
         {
-            if (hostIps == null) hostIps = NetSession.LocalAddresses();
-            lobbyAddress.text = hostIps.Count > 0 ? string.Join("    ", hostIps.Select(ip => $"{ip}:{net.Port}")) : "(aucune adresse réseau trouvée)";
+            if (net.UsesRelay)
+            {
+                lobbyHint.text = "Donne ce code à tes amis :";
+                lobbyAddress.text = net.JoinCode ?? "……";
+                lobbyAddress.EnableInClassList("join-code", true);
+                lobbyTip.text = "Ils cliquent sur Jouer en ligne, puis tapent ce code dans Rejoindre. Ça marche par Internet, sans réglage.";
+            }
+            else
+            {
+                if (hostIps == null) hostIps = NetSession.LocalAddresses();
+                lobbyHint.text = "Donne cette adresse à tes amis :";
+                lobbyAddress.EnableInClassList("join-code", false);
+                lobbyAddress.text = hostIps.Count > 0 ? string.Join("    ", hostIps.Select(ip => $"{ip}:{net.Port}")) : "(aucune adresse réseau trouvée)";
+                lobbyTip.text = "Même box ou même Wi-Fi : ça marche directement. Sinon, crée plutôt un salon avec un code.";
+            }
         }
 
         List<string> names = host && net != null
@@ -519,6 +577,10 @@ public partial class GameUI
         p.Add(L("CONTRÔLES", "h2"));
         p.Add(SliderRow("Sensibilité souris", 0.5f, 6f, () => KeyboardMouseInput.Sensitivity, v => KeyboardMouseInput.Sensitivity = v, v => v.ToString("0.0")));
         p.Add(SliderRow("Sensibilité manette", 60f, 400f, () => GamepadInput.LookSpeed, v => GamepadInput.LookSpeed = v, v => v.ToString("0")));
+        var keysBtn = B("Modifier les touches", () => Go(MenuPage.Keys), "btn-small");
+        keysBtn.style.alignSelf = Align.FlexStart;
+        keysBtn.style.marginTop = 12;
+        p.Add(keysBtn);
 
         p.Add(L("AFFICHAGE ET SON", "h2"));
         p.Add(SliderRow("Champ de vision", 60f, 110f, () => PlayerParkour.FovSetting, v => PlayerParkour.FovSetting = v, v => $"{v:0}°"));

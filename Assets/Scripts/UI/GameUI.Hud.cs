@@ -28,6 +28,7 @@ public partial class GameUI
     int viewsSignature = -1;
     float nextScore;
     GameMode helpMode = (GameMode)(-1);
+    string helpKeys = "";
 
     void BuildHud()
     {
@@ -82,7 +83,9 @@ public partial class GameUI
         }
         helpPanel.Add(L(title, "help-title"));
         helpPanel.Add(L(rule, "help-line"));
-        helpPanel.Add(L("Clavier : ZQSD bouger · Espace sauter · Maj sprint · C glisser · Clic claque", "help-line"));
+        string move = Bindings.Short(GameAction.Avancer) + Bindings.Short(GameAction.Gauche) + Bindings.Short(GameAction.Reculer) + Bindings.Short(GameAction.Droite);
+        if (move.Length > 4) move = $"{Bindings.Short(GameAction.Avancer)}/{Bindings.Short(GameAction.Gauche)}/{Bindings.Short(GameAction.Reculer)}/{Bindings.Short(GameAction.Droite)}";
+        helpPanel.Add(L($"Clavier : {move} bouger · {Bindings.Short(GameAction.Sauter)} sauter · {Bindings.Short(GameAction.Sprint)} sprint · {Bindings.Short(GameAction.Glisser)} glisser · {Bindings.Short(GameAction.Claque)} claque", "help-line"));
         helpPanel.Add(L("Manette : A sauter · LB sprint · B glisser · X ou RB claque", "help-line"));
         helpPanel.Add(L("Saute face à un mur pour l'escalader · cours le long d'un mur puis saute pour rebondir", "help-line"));
         helpPanel.Add(L("Glisse sous les ouvertures basses · H : cacher l'aide · Échap : " + (manager.Session == SessionType.Local ? "pause" : "menu"), "help-line"));
@@ -120,7 +123,7 @@ public partial class GameUI
             UpdateScores();
         }
 
-        if (helpMode != manager.Mode) BuildHelp();
+        if (helpMode != manager.Mode || helpKeys != Bindings.Short(GameAction.Sauter) + Bindings.Short(GameAction.Avancer)) { BuildHelp(); helpKeys = Bindings.Short(GameAction.Sauter) + Bindings.Short(GameAction.Avancer); }
         Show(helpPanel, helpVisible && manager.Phase == GamePhase.Playing && Time.time - helpShownAt < 25f);
 
         bool needClick = manager.HasMouseLocal && UnityEngine.Cursor.lockState != CursorLockMode.Locked &&

@@ -1018,3 +1018,57 @@
     background-color: rgb(17, 17, 17);
     color: rgb(255, 255, 255);
 }
+
+/* ---------------------------------------------------------------- Code de salon et touches */
+
+.address.join-code {
+    font-size: 54px;
+    letter-spacing: 10px;
+}
+
+.code-field .unity-text-field__input,
+.code-field .unity-base-text-field__input {
+    font-size: 34px;
+    height: 64px;
+    letter-spacing: 8px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+
+.bind-row {
+    flex-direction: row;
+    align-items: center;
+    height: 54px;
+    padding: 0 6px;
+    border-bottom-width: 1px;
+    border-color: rgb(235, 235, 235);
+}
+
+.bind-name {
+    width: 330px;
+    font-size: 21px;
+}
+
+.bind-key.unity-button {
+    width: 230px;
+    height: 44px;
+    margin: 0 12px 0 0;
+    border-radius: 12px;
+    border-width: 2px;
+    border-color: rgb(225, 225, 225);
+    background-color: rgb(244, 244, 244);
+    color: rgb(17, 17, 17);
+    font-size: 19px;
+    -unity-font-style: bold;
+}
+
+.bind-key.unity-button:hover,
+.bind-key.unity-button:focus {
+    border-color: rgb(17, 17, 17);
+}
+
+.bind-key.listening.unity-button {
+    background-color: rgb(17, 17, 17);
+    border-color: rgb(17, 17, 17);
+    color: rgb(255, 255, 255);
+}

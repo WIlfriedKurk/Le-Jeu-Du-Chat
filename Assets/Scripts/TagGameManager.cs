@@ -134,7 +134,10 @@ public partial class TagGameManager : MonoBehaviour
         LoadMap(MapId);
 
         string joueurs = ArgValue(args, "-joueurs");
-        if (HasArg(args, "-autolocal") || joueurs != null)
+        string joinCode = ArgValue(args, "-code");
+        if (HasArg(args, "-autocode")) { HostWithCode(); autoStartWhenPeer = true; }
+        else if (joinCode != null) JoinWithCode(joinCode);
+        else if (HasArg(args, "-autolocal") || joueurs != null)
             StartLocal(joueurs != null && int.TryParse(joueurs, out int nj) ? nj : 1);
         else if (HasArg(args, "-autohost")) { StartHost(NetSession.DefaultPort, "Hôte test"); autoStartWhenPeer = true; }
         else
@@ -596,6 +599,51 @@ public partial class TagGameManager : MonoBehaviour
         Phase = GamePhase.Lobby;
         SavePrefs();
         Log($"[Réseau] Connexion à {ip}:{port}…");
+    }
+
+    /// <summary>Héberger par code (Unity Relay) : le salon s'ouvre, le code arrive quelques instants après.</summary>
+    public async void HostWithCode()
+    {
+        StopSession();
+        var s = new NetSession { LocalLook = PlayerLook.Pack(), LocalSign = PlayerSign };
+        net = s;
+        HookNet();
+        Session = SessionType.Host;
+        Phase = GamePhase.Lobby;
+        SavePrefs();
+        Log("[Réseau] Création d'un salon par code…");
+        bool ok = await s.StartRelayHost(PlayerName);
+        if (net != s) return; // annulé entre-temps
+        if (!ok)
+        {
+            StopSession();
+            ShowStatus(s.Error);
+            return;
+        }
+        Log($"[Réseau] Salon créé, code : {s.JoinCode}");
+    }
+
+    /// <summary>Rejoindre avec le code de l'hôte.</summary>
+    public async void JoinWithCode(string code)
+    {
+        code = (code ?? "").Trim().ToUpperInvariant();
+        if (code.Length < 4) { ShowStatus("Entre le code donné par l'hôte."); return; }
+        StopSession();
+        var s = new NetSession { LocalLook = PlayerLook.Pack(), LocalSign = PlayerSign };
+        net = s;
+        HookNet();
+        Session = SessionType.Client;
+        Phase = GamePhase.Lobby;
+        JoinAddress = code;
+        SavePrefs();
+        Log($"[Réseau] Connexion avec le code {code}…");
+        bool ok = await s.StartRelayClient(code, PlayerName);
+        if (net != s) return;
+        if (!ok)
+        {
+            StopSession();
+            ShowStatus(s.Error);
+        }
     }
 
     /// <summary>L'hôte lance la manche depuis le salon.</summary>
