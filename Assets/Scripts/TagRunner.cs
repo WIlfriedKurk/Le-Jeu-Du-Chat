@@ -59,6 +59,13 @@ public class TagRunner : MonoBehaviour
     [HideInInspector] public int TagsMade;
     [HideInInspector] public int TimesTagged;
 
+    // Mode Parkour : checkpoints passés, temps d'arrivée (-1 = pas encore arrivé), point de départ
+    [HideInInspector] public int Checkpoint;
+    [HideInInspector] public float FinishTime = -1f;
+    [HideInInspector] public Vector3 StartPos;
+    [HideInInspector] public float StartYaw;
+    public bool Finished => FinishTime >= 0f;
+
     float frozenUntil;
     Vector3 pendingImpulse;
     float flashUntil;
@@ -94,6 +101,8 @@ public class TagRunner : MonoBehaviour
         TagsMade = TimesTagged = 0;
         NoTagBackUntil = 0f;
         EliminatedOrder = 0;
+        Checkpoint = 0;
+        FinishTime = -1f;
         SetEliminated(false);
     }
 

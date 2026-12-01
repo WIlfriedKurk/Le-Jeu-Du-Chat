@@ -27,7 +27,7 @@ public class NetSession
     public const int DefaultPort = 7777;
     public const int MaxPeers = 7;
     public const byte MsgHello = 1, MsgWelcome = 2, MsgState = 3, MsgSlap = 4, MsgSnapshot = 5, MsgBye = 6;
-    const byte ProtocolVersion = 4;
+    const byte ProtocolVersion = 5;
 
     public class Peer
     {
@@ -56,13 +56,21 @@ public class NetSession
     public readonly List<Peer> Peers = new List<Peer>();
 
     public event Action<Peer> PeerJoined, PeerLeft;
-    public event Action<Peer, Vector3, float, bool> PeerState;
+    /// <summary>Position d'un client, plus sa course (manche, checkpoint, temps d'arrivée) en mode Parkour.</summary>
+    public event Action<Peer, Vector3, float, bool, int, int, float> PeerState;
     public event Action<Peer, int, int, Vector3> PeerSlap;
     public event Action<BinaryReader> SnapshotReceived;
     public event Action<string> Disconnected;
 
     INetLink link;
-    float lastHeard, nextHello;
+    float lastHeard, nextHello, joinStarted;
+    bool triedWebSocket, fallingBack;
+
+    /// <summary>Test : rejoindre directement par WebSocket (argument -ws).</summary>
+    public static bool ForceWebSocket;
+
+    /// <summary>Vrai si la connexion passe par WebSocket (réseau qui bloque l'UDP).</summary>
+    public bool ViaWebSocket { get; private set; }
     int nextPeerId = 1, slapId;
     bool closed;
 
@@ -100,10 +108,13 @@ public class NetSession
         JoinCode = code.Trim().ToUpperInvariant();
         try
         {
-            var l = await RelayLink.Join(JoinCode);
+            var l = await RelayLink.Join(JoinCode, ForceWebSocket);
             if (closed) { l.Close(); return false; }
             link = l;
+            ViaWebSocket = ForceWebSocket;
+            triedWebSocket = ForceWebSocket;
             lastHeard = Time.realtimeSinceStartup;
+            joinStarted = lastHeard;
             nextHello = 0f;
             return true;
         }
@@ -113,6 +124,26 @@ public class NetSession
             Debug.LogWarning("[Réseau] " + e);
             return false;
         }
+    }
+
+    async Task FallbackToWebSocket()
+    {
+        try
+        {
+            var l = await RelayLink.Join(JoinCode, true);
+            if (closed) { l.Close(); return; }
+            link = l;
+            ViaWebSocket = true;
+            lastHeard = Time.realtimeSinceStartup;
+            nextHello = 0f;
+        }
+        catch (Exception e)
+        {
+            Error = RelayLink.Explain(e);
+            Debug.LogWarning("[Réseau] Repli WebSocket : " + e.Message);
+            if (!closed) { closed = true; Disconnected?.Invoke(Error); }
+        }
+        finally { fallingBack = false; }
     }
 
     /// <summary>Héberger par adresse IP (réseau local ou VPN), port UDP.</summary>
@@ -175,8 +206,31 @@ public class NetSession
 
     public void Poll()
     {
-        if (link == null) return;
         float now = Time.realtimeSinceStartup;
+        if (link == null)
+        {
+            if (fallingBack && !closed && now - lastHeard > 15f)
+            {
+                fallingBack = false;
+                closed = true;
+                Disconnected?.Invoke("Impossible de joindre l'hôte, même par WebSocket.");
+            }
+            return;
+        }
+
+        // Pas de réponse par UDP : le réseau bloque peut-être l'UDP, on retente par WebSocket
+        if (!IsHost && UsesRelay && !Connected && !triedWebSocket && now - joinStarted > 5f)
+        {
+            triedWebSocket = true;
+            var old = link;
+            link = null;
+            try { old.Close(); } catch { }
+            fallingBack = true;
+            lastHeard = now;
+            Debug.Log("[Réseau] Pas de réponse en UDP, nouvel essai par WebSocket…");
+            _ = FallbackToWebSocket();
+            return;
+        }
 
         link.Poll((from, data) =>
         {
@@ -274,7 +328,10 @@ public class NetSession
                     Vector3 pos = ReadV3(rd);
                     float yaw = rd.ReadSingle();
                     bool crouched = rd.ReadBoolean();
-                    PeerState?.Invoke(p, pos, yaw, crouched);
+                    int seq = rd.ReadInt16();
+                    int cp = rd.ReadInt16();
+                    float fin = rd.ReadSingle();
+                    PeerState?.Invoke(p, pos, yaw, crouched, seq, cp, fin);
                     break;
                 }
                 case MsgSlap:
@@ -327,7 +384,7 @@ public class NetSession
         foreach (var p in Peers) link.Send(p.key, data);
     }
 
-    public void SendState(Vector3 pos, float yaw, bool crouched)
+    public void SendState(Vector3 pos, float yaw, bool crouched, int spawnSeq, int checkpoint, float finishTime)
     {
         if (!Connected || link == null) return;
         var ms = new MemoryStream();
@@ -336,6 +393,9 @@ public class NetSession
         WriteV3(w, pos);
         w.Write(yaw);
         w.Write(crouched);
+        w.Write((short)spawnSeq);
+        w.Write((short)checkpoint);
+        w.Write(finishTime);
         link.Send(null, ms.ToArray());
     }
 

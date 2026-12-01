@@ -81,16 +81,22 @@ public class RelayLink : INetLink
         return (link, code);
     }
 
-    public static async Task<RelayLink> Join(string code)
+    /// <summary>
+    /// Rejoindre avec un code. webSocket = vrai pour passer par WebSocket (port 443), utile sur les réseaux
+    /// qui bloquent l'UDP (écoles, entreprises, certains partages de connexion). L'hôte reste en UDP :
+    /// Unity Relay fait le pont entre les deux.
+    /// </summary>
+    public static async Task<RelayLink> Join(string code, bool webSocket = false)
     {
         await EnsureSignedIn();
         var join = await RelayService.Instance.JoinAllocationAsync(code);
-        var ep = join.ServerEndpoints.First(e => e.ConnectionType == "dtls");
-        var data = new RelayServerData(ep.Host, (ushort)ep.Port, join.AllocationIdBytes, join.ConnectionData, join.HostConnectionData, join.Key, ep.Secure);
+        string type = webSocket ? "wss" : "dtls";
+        var ep = join.ServerEndpoints.First(e => e.ConnectionType == type);
+        var data = new RelayServerData(ep.Host, (ushort)ep.Port, join.AllocationIdBytes, join.ConnectionData, join.HostConnectionData, join.Key, ep.Secure, webSocket);
 
-        var link = new RelayLink { isHost = false };
-        link.Create(ref data);
-        if (link.driver.Bind(NetworkEndpoint.AnyIpv4) != 0)
+        var link = new RelayLink { isHost = false, WebSocket = webSocket };
+        link.Create(ref data, webSocket);
+        if (!webSocket && link.driver.Bind(NetworkEndpoint.AnyIpv4) != 0)
         {
             link.Close();
             throw new Exception("impossible de démarrer la connexion Relay");
@@ -99,11 +105,14 @@ public class RelayLink : INetLink
         return link;
     }
 
-    void Create(ref RelayServerData data)
+    /// <summary>Vrai si ce lien passe par WebSocket (repli pour les réseaux sans UDP).</summary>
+    public bool WebSocket { get; private set; }
+
+    void Create(ref RelayServerData data, bool webSocket = false)
     {
         var settings = new NetworkSettings();
         settings.WithRelayParameters(ref data);
-        driver = NetworkDriver.Create(settings);
+        driver = webSocket ? NetworkDriver.Create(new WebSocketNetworkInterface(), settings) : NetworkDriver.Create(settings);
         // Les états de la partie peuvent dépasser la taille d'un paquet : on les découpe
         pipeline = driver.CreatePipeline(typeof(FragmentationPipelineStage));
         connections = new NativeList<NetworkConnection>(8, Allocator.Persistent);

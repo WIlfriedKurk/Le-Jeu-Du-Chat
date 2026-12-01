@@ -20,7 +20,8 @@ public class SlapHand : MonoBehaviour
     static readonly Vector3 StrikePos = new Vector3(-0.14f, -0.12f, 0.88f);
     static readonly Quaternion StrikeRot = Quaternion.Euler(5f, -75f, 18f);
     static readonly Vector3 Squash = new Vector3(1.3f, 0.75f, 1.15f);
-    const float HitMoment = 0.45f;
+    const float HitWindowStart = 0.3f;
+    const float HitWindowEnd = 0.65f;
 
     /// <summary>Moment de la dernière claque réussie (marqueur de touche dans l'interface).</summary>
     public float LastHitTime { get; private set; } = -10f;
@@ -70,10 +71,12 @@ public class SlapHand : MonoBehaviour
             swingT += Time.deltaTime / swingDuration;
             float t = Mathf.Clamp01(swingT);
 
-            if (!hitDone && t >= HitMoment)
+            // Fenêtre de touche : on teste à chaque image pendant toute la frappe (et pas sur une seule image),
+            // ce qui rattrape une cible qui bouge vite ou une image lente
+            if (!hitDone && t >= HitWindowStart && t <= HitWindowEnd)
             {
-                hitDone = true;
                 var hit = Slap.TrySlap(runner, cam.transform.position, cam.transform.forward);
+                if (hit != null) hitDone = true;
                 if (hit != null)
                 {
                     hitLanded = true;

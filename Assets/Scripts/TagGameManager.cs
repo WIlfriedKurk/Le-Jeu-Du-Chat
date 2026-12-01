@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-public enum GameMode { Classique, Contamination, Bombe }
+public enum GameMode { Classique, Contamination, Bombe, Parkour }
 public enum GamePhase { Menu, Lobby, Playing, Over }
 public enum SessionType { None, Local, Host, Client }
 
@@ -122,7 +122,7 @@ public partial class TagGameManager : MonoBehaviour
         if (mode != null)
         {
             string m = mode.ToLowerInvariant();
-            Mode = m.StartsWith("cont") ? GameMode.Contamination : m.StartsWith("bomb") ? GameMode.Bombe : GameMode.Classique;
+            Mode = m.StartsWith("cont") ? GameMode.Contamination : m.StartsWith("bomb") ? GameMode.Bombe : m.StartsWith("park") ? GameMode.Parkour : GameMode.Classique;
         }
         string q = ArgValue(args, "-quitafter");
         if (q != null && float.TryParse(q, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float secs))
@@ -130,10 +130,32 @@ public partial class TagGameManager : MonoBehaviour
         string bots = ArgValue(args, "-bots");
         if (bots != null && int.TryParse(bots, out int nb)) BotCount = Mathf.Clamp(nb, 0, 10);
         string map = ArgValue(args, "-carte");
-        if (map != null && int.TryParse(map, out int mapArg)) MapId = Mathf.Clamp(mapArg, 0, MapLibrary.Count - 1);
+        if (map != null && int.TryParse(map, out int mapArg))
+        {
+            MapId = Mathf.Clamp(mapArg, 0, MapLibrary.Count - 1);
+            if (MapLibrary.IsParkour(MapId)) Mode = GameMode.Parkour;
+            else if (Mode == GameMode.Parkour) Mode = GameMode.Classique;
+        }
+        if (MapLibrary.IsParkour(MapId) != (Mode == GameMode.Parkour))
+            MapId = Enumerable.Range(0, MapLibrary.Count).First(i => MapLibrary.IsParkour(i) == (Mode == GameMode.Parkour));
         LoadMap(MapId);
 
         string joueurs = ArgValue(args, "-joueurs");
+        NetSession.ForceWebSocket = HasArg(args, "-ws");
+        if (HasArg(args, "-testparcours"))
+        {
+            var test = gameObject.AddComponent<ParkourTest>();
+            test.manager = this;
+            StartCoroutine(test.Run(map != null && MapLibrary.IsParkour(MapId) ? new[] { MapId } : new[] { 5, 6, 7 }));
+            return;
+        }
+        if (HasArg(args, "-auditmaps"))
+        {
+            var audit = gameObject.AddComponent<MapAudit>();
+            audit.manager = this;
+            StartCoroutine(audit.Run());
+            return;
+        }
         string joinCode = ArgValue(args, "-code");
         if (HasArg(args, "-autocode")) { HostWithCode(); autoStartWhenPeer = true; }
         else if (joinCode != null) JoinWithCode(joinCode);
@@ -178,6 +200,7 @@ public partial class TagGameManager : MonoBehaviour
         UpdateMenuCamera(dt);
 
         if (IsAuthority && Phase == GamePhase.Playing && !Paused) TickRules(dt);
+        UpdateParkourLocal();
         UpdateBombVisuals();
         if (net != null) TickNet(dt);
 
@@ -199,6 +222,9 @@ public partial class TagGameManager : MonoBehaviour
     // ---------------------------------------------------------------- Pour l'interface
 
     bool showOnlineMenu;
+
+    /// <summary>Mis par l'interface : Échap est utilisé par un écran ouvert par-dessus le jeu.</summary>
+    [HideInInspector] public bool UiBlocksEscape;
 
     /// <summary>Menu ouvert pendant une partie en ligne (le jeu continue derrière).</summary>
     public bool ShowOnlineMenu => showOnlineMenu;
@@ -226,13 +252,14 @@ public partial class TagGameManager : MonoBehaviour
         for (int pad = 1; pad <= 4; pad++)
             if (Input.GetKeyDown((KeyCode)((int)KeyCode.Joystick1Button0 + (pad - 1) * 20 + 7))) pausePressed = true;
 
-        if (pausePressed && (Phase == GamePhase.Playing || Phase == GamePhase.Over))
+        if (UiBlocksEscape) pausePressed = false; // Échap sert à l'interface (options ouvertes, touche en attente)
+        if (pausePressed && Phase == GamePhase.Playing)
         {
             if (Session == SessionType.Local && Phase == GamePhase.Playing) Paused = !Paused;
             else showOnlineMenu = !showOnlineMenu;
         }
 
-        if (Phase == GamePhase.Over && IsAuthority && Input.GetKeyDown(KeyCode.R)) ResetRound();
+        if (Phase == GamePhase.Over && IsAuthority && Input.GetKeyDown(KeyCode.R) && !UiBlocksEscape) Replay();
     }
 
     public bool HasMouseLocal => Locals.Any(s => s.input != null && s.input.UsesMouse);
@@ -331,6 +358,8 @@ public partial class TagGameManager : MonoBehaviour
             else r.FreeTime += dt;
         }
 
+        if (Mode == GameMode.Parkour) { TickParkourRules(); return; }
+
         var living = TagRunner.Living.ToList();
         if (living.Count > 0 && !living.Any(r => r.IsIt))
             MakeIt(living[Random.Range(0, living.Count)], null, startFreeze);
@@ -386,6 +415,8 @@ public partial class TagGameManager : MonoBehaviour
         TimeLeft = Mathf.Max(0f, TimeLeft);
         Phase = GamePhase.Over;
         Paused = false;
+        NextMode = Mode;
+        NextMap = MapId;
         Log("[Jeu du Chat] Fin de la manche : " + ResultsHeadline());
     }
 
@@ -405,12 +436,16 @@ public partial class TagGameManager : MonoBehaviour
             r.ResetStats();
             r.SetIt(false, null, 0f);
             SpawnPoint(order[i], list.Count, out Vector3 pos, out float yaw);
+            r.StartPos = pos;
+            r.StartYaw = yaw;
             TeleportRunner(r, pos, yaw);
             r.SpawnSeq++;
         }
         Phase = GamePhase.Playing;
-        if (list.Count > 0) MakeIt(list[Random.Range(0, list.Count)], null, startFreeze);
-        string intro = Mode == GameMode.Classique ? "Chat classique : évite d'être le chat !"
+        ResetParkourRound();
+        if (list.Count > 0 && Mode != GameMode.Parkour) MakeIt(list[Random.Range(0, list.Count)], null, startFreeze);
+        string intro = Mode == GameMode.Parkour ? "Parkour : atteins l'arrivée le plus vite possible !"
+            : Mode == GameMode.Classique ? "Chat classique : évite d'être le chat !"
             : Mode == GameMode.Contamination ? "Contamination : survis le plus longtemps !"
             : $"Bombe : refile-la avant {bombFuse:0} secondes !";
         ShowGlobal(intro, Color.white, 2.5f);
@@ -439,7 +474,8 @@ public partial class TagGameManager : MonoBehaviour
             float a = i / (float)Mathf.Max(1, n) * Mathf.PI * 2f + 0.3f;
             pos = new Vector3(Mathf.Cos(a) * 7f, 0.05f, Mathf.Sin(a) * 7f);
         }
-        // Regarde vers l'extérieur : on fuit tout de suite
+        // Regarde vers l'extérieur : on fuit tout de suite (sauf direction imposée par la carte)
+        if (CurrentMap != null && !float.IsNaN(CurrentMap.spawnYaw)) { yaw = CurrentMap.spawnYaw; return; }
         yaw = new Vector2(pos.x, pos.z).sqrMagnitude > 0.01f ? Mathf.Atan2(pos.x, pos.z) * Mathf.Rad2Deg : Random.Range(0f, 360f);
     }
 
@@ -563,7 +599,7 @@ public partial class TagGameManager : MonoBehaviour
             var look = i == 0 ? PlayerLook : CharacterLook.RandomFor(PlayerLook.color + i * 3, rnd);
             AddLocalSlot(i, LocalPlayerCount, input, name, look, i == 0 ? PlayerSign : "", nextNetId++, 0);
         }
-        AddBots(Mathf.Min(BotCount, MaxRunners - LocalPlayerCount), PlayerLook.color + 1);
+        AddBots(Mode == GameMode.Parkour ? 0 : Mathf.Min(BotCount, MaxRunners - LocalPlayerCount), PlayerLook.color + 1); // pas de bots en course
         ResetRound();
     }
 
@@ -655,7 +691,7 @@ public partial class TagGameManager : MonoBehaviour
         AddLocalSlot(0, 1, new CombinedInput(), net.LocalName, PlayerLook, PlayerSign, nextNetId++, 0);
         foreach (var p in net.Peers) CreateRemotePlayer(p);
         int humans = 1 + net.Peers.Count;
-        AddBots(Mathf.Min(BotCount, MaxRunners - humans), PlayerLook.color + 1 + net.Peers.Count);
+        AddBots(Mode == GameMode.Parkour ? 0 : Mathf.Min(BotCount, MaxRunners - humans), PlayerLook.color + 1 + net.Peers.Count);
         ResetRound();
     }
 
@@ -764,6 +800,7 @@ public partial class TagGameManager : MonoBehaviour
     /// <summary>Classement : le premier est le meilleur.</summary>
     public List<TagRunner> Ranking()
     {
+        if (Mode == GameMode.Parkour) return ParkourRanking();
         if (Mode == GameMode.Bombe)
             // Encore en vie d'abord, puis du dernier éliminé au premier
             return TagRunner.All.OrderBy(r => r.Eliminated ? 1 : 0).ThenByDescending(r => r.EliminatedOrder).ThenBy(r => r.ItTime).ToList();
@@ -776,6 +813,8 @@ public partial class TagGameManager : MonoBehaviour
     {
         var rank = Ranking();
         if (rank.Count == 0) return "";
+        if (Mode == GameMode.Parkour)
+            return rank[0].Finished ? $"Vainqueur : {rank[0].displayName} en {FormatRaceTime(rank[0].FinishTime)}" : "Personne n'a atteint l'arrivée…";
         if (Mode == GameMode.Bombe)
         {
             var alive = rank.Where(r => !r.Eliminated).ToList();
@@ -831,6 +870,7 @@ public partial class TagGameManager : MonoBehaviour
         BotCount = PlayerPrefs.GetInt("bots", 4);
         LocalPlayerCount = PlayerPrefs.GetInt("locaux", 1);
         MapId = Mathf.Clamp(PlayerPrefs.GetInt("carte", 0), 0, MapLibrary.Count - 1);
+        if (!System.Enum.IsDefined(typeof(GameMode), Mode)) Mode = GameMode.Classique;
         PlayerLook = CharacterLook.Unpack(PlayerPrefs.GetInt("apparence", CharacterLook.Default(0).Pack()));
         KeyboardMouseInput.Sensitivity = PlayerPrefs.GetFloat("sensi", 2.2f);
         GamepadInput.LookSpeed = PlayerPrefs.GetFloat("sensiManette", 200f);

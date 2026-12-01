@@ -8,8 +8,8 @@ using UnityEngine;
 public static class Slap
 {
     public const float Range = 2.5f;      // depuis la surface du corps
-    public const float MaxAngle = 42f;
-    public const float CloseAngle = 75f;  // tout près, on pardonne plus
+    public const float MaxAngle = 30f;    // au-delà du bord du corps
+    public const float CloseAngle = 70f;  // tout près, on pardonne plus
     public const float PushForce = 10.5f;
     public const float PushUp = 4.5f;
     const float BodyRadius = 0.43f;
@@ -42,15 +42,20 @@ public static class Slap
         {
             if (r == null || r == from || r.Eliminated) continue;
 
-            // Point du corps (segment vertical) le plus proche du rayon de visée
-            Vector3 a = r.transform.position + Vector3.up * 0.35f;
-            Vector3 b = r.transform.position + Vector3.up * 1.75f;
+            // Point du corps (segment vertical) le plus proche du rayon de visée.
+            // Un coureur accroupi ou en glissade est plus petit : sa zone de touche aussi.
+            bool low = r.visual != null && r.visual.Crouched;
+            Vector3 a = r.transform.position + Vector3.up * 0.3f;
+            Vector3 b = r.transform.position + Vector3.up * (low ? 0.95f : 1.75f);
             Vector3 p = ClosestOnSegmentToRay(a, b, origin, dir);
             Vector3 to = p - origin;
-            float d = to.magnitude - BodyRadius;
+            float centerDist = to.magnitude;
+            float d = centerDist - BodyRadius;
             if (d > Range) continue;
-            float angle = Vector3.Angle(dir, to);
-            float allowed = d < 0.9f ? CloseAngle : MaxAngle;
+            // Angle mesuré jusqu'au bord du corps, pas jusqu'à son centre : de près, un corps paraît plus large
+            float edge = centerDist > BodyRadius ? Mathf.Asin(BodyRadius / centerDist) * Mathf.Rad2Deg : 90f;
+            float angle = Mathf.Max(0f, Vector3.Angle(dir, to) - edge);
+            float allowed = d < 1.1f ? CloseAngle : MaxAngle;
             if (angle > allowed) continue;
 
             // Pas de claque à travers un mur

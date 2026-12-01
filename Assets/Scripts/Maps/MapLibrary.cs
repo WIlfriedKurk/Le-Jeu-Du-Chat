@@ -10,6 +10,34 @@ public class MapInfo
     public float half;
     public GameObject root;
     public readonly List<Vector3> spawns = new List<Vector3>();
+
+    /// <summary>Direction de départ imposée (parcours), sinon on regarde vers l'extérieur.</summary>
+    public float spawnYaw = float.NaN;
+
+    // Parcours : zones de checkpoint dans l'ordre (la dernière est l'arrivée), points de réapparition, hauteur de chute
+    public bool parkour;
+    public float killY = -20f;
+    public readonly List<Bounds> checkpoints = new List<Bounds>();
+    public readonly List<Vector3> respawns = new List<Vector3>();
+    public readonly List<float> respawnYaws = new List<float>();
+
+    // Mécaniques posées sur la carte : barres de grind et plaques (accélération ou saut)
+    public readonly List<MapRail> rails = new List<MapRail>();
+    public readonly List<MapPad> pads = new List<MapPad>();
+}
+
+/// <summary>Barre de grind : on saute dessus et on glisse le long (comme au skate).</summary>
+public class MapRail
+{
+    public Vector3 a, b;
+}
+
+/// <summary>Plaque : accélération (speed, dans la direction dir) ou tremplin (launch = vitesse verticale).</summary>
+public class MapPad
+{
+    public Bounds zone;
+    public Vector3 dir;
+    public float speed, launch;
 }
 
 /// <summary>
@@ -17,9 +45,9 @@ public class MapInfo
 /// Principes : grandes surfaces, accès faciles aux toits (rampes, planches, escalade murale),
 /// ouvertures basses à passer en glissade, portes, et des chemins dans tous les sens.
 /// </summary>
-public static class MapLibrary
+public static partial class MapLibrary
 {
-    public static readonly string[] Names = { "Arène", "Toits de la ville", "Labyrinthe", "Chantier" };
+    public static readonly string[] Names = { "Arène", "Toits de la ville", "Labyrinthe", "Chantier", "Gare de triage", "Parcours : l'Usine", "Parcours : le Ciel", "Parcours : les Rails" };
 
     public static readonly string[] Descriptions =
     {
@@ -27,9 +55,16 @@ public static class MapLibrary
         "Des immeubles reliés par des rampes et des planches, certains sur pilotis pour glisser dessous.",
         "Des couloirs avec portes et trous à glisser, et des murs épais sur lesquels on peut courir.",
         "Quatre tours à étages reliées par des passerelles, une grue et une longue pente à dévaler.",
+        "Des quais couverts, des wagons à glisser dessous ou à parcourir par le toit, et une passerelle.",
+        "Parcours facile : sauts, glissades, escalade, course sur les murs et une grande pente.",
+        "Parcours difficile en hauteur : cheminée à sauts muraux, virages sur les murs et piliers.",
+        "Parcours de vitesse : plaques d'accélération, tremplins et barres de grind au-dessus du vide.",
     };
 
-    public static readonly string[] Tags = { "OUVERTE", "TOITS · PLANCHES", "COULOIRS · MURS", "HAUTEUR · PENTES" };
+    public static readonly string[] Tags = { "OUVERTE", "TOITS · PLANCHES", "COULOIRS · MURS", "HAUTEUR · PENTES", "WAGONS · QUAIS", "PARKOUR · FACILE", "PARKOUR · DIFFICILE", "PARKOUR · VITESSE" };
+
+    /// <summary>Cartes de parcours (mode Parkour) ; les autres sont des cartes de chat.</summary>
+    public static bool IsParkour(int id) => id >= 5;
 
     public static int Count => Names.Length;
 
@@ -42,6 +77,10 @@ public static class MapLibrary
             case 1: Rooftops(b); break;
             case 2: Maze(b); break;
             case 3: Construction(b); break;
+            case 4: Station(b); break;
+            case 5: CourseFactory(b); break;
+            case 6: CourseSky(b); break;
+            case 7: CourseRails(b); break;
             default: Arena(b); break;
         }
         b.Finish();
@@ -52,14 +91,14 @@ public static class MapLibrary
 
     // ================================================================ Outils de construction
 
-    class Builder
+    partial class Builder
     {
         public readonly MapInfo info;
         readonly MapKit kit;
         readonly Transform root;
         public readonly List<Rect> occupied = new List<Rect>();
 
-        public const float CrawlTop = 1.15f;
+        public const float CrawlTop = 1.4f; // on passe accroupi (1 m) avec de la marge, pas debout (2 m)
         public const float DoorTop = 2.7f;
 
         public Builder(MapKit kit, int id)
@@ -70,8 +109,19 @@ public static class MapLibrary
             info.root = root.gameObject;
         }
 
+        int boxCount;
+
         public GameObject Box(Vector3 center, Vector3 size, MapMat m, string name = "Bloc", bool register = true)
         {
+            // Décalage de quelques millimètres sur le dessus : deux blocs voisins n'ont jamais leurs faces
+            // exactement au même niveau, sinon l'image scintille (coins de murs, piliers, poteaux…)
+            int axis = Mathf.Abs(size.x - size.z) < 0.05f ? 2 : (size.x > size.z ? 0 : 1); // un mur en X et un mur en Z ne sont jamais au même niveau
+            float lift = axis * 0.012f + (boxCount++ % 3) * 0.002f;
+            if (name != "Sol")
+            {
+                size.y += lift;
+                center.y += lift / 2f;
+            }
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
             go.transform.SetParent(root, false);
@@ -116,12 +166,40 @@ public static class MapLibrary
             float run = rise / Mathf.Tan(rad);
             Vector3 dir = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
             Vector3 bottom = new Vector3(top.x, top.y - rise, top.z) - dir * run;
-            Plank(bottom, top, width, m, "Rampe");
+            Plank(bottom, top, width, m, "Rampe", true);
         }
 
-        /// <summary>Planche (ou rampe) dont la surface relie deux points.</summary>
-        public void Plank(Vector3 from, Vector3 to, float width, MapMat m, string name = "Planche")
+        /// <summary>
+        /// Planche (ou rampe) dont la surface relie deux points. solidBelow : remplit le dessous
+        /// (sinon on peut se glisser sous une rampe et y rester coincé).
+        /// </summary>
+        public void Plank(Vector3 from, Vector3 to, float width, MapMat m, string name = "Planche", bool solidBelow = false)
         {
+            if (solidBelow)
+            {
+                Vector3 lo = from.y <= to.y ? from : to, hi = from.y <= to.y ? to : from;
+                Vector3 flat = hi - lo;
+                flat.y = 0f;
+                float run = flat.magnitude;
+                if (run > 0.5f && hi.y - lo.y > 0.6f)
+                {
+                    Vector3 dirFlat = flat / run;
+                    bool alongX = Mathf.Abs(dirFlat.x) > Mathf.Abs(dirFlat.z);
+                    int seg = Mathf.Clamp(Mathf.CeilToInt(run / 1.2f), 2, 16);
+                    for (int i = 0; i < seg; i++)
+                    {
+                        float s0 = run * i / seg, s1 = run * (i + 1) / seg;
+                        // Le remplissage reste juste sous la surface de la rampe (au point le plus bas du segment)
+                        float topY = lo.y + (hi.y - lo.y) * (s0 / run) - 0.12f;
+                        if (topY - lo.y < 0.15f) continue;
+                        Vector3 mid = lo + dirFlat * ((s0 + s1) / 2f);
+                        float len = s1 - s0 + 0.02f;
+                        var size = alongX ? new Vector3(len, topY - lo.y, width * 0.96f) : new Vector3(width * 0.96f, topY - lo.y, len);
+                        Box(new Vector3(mid.x, (lo.y + topY) / 2f, mid.z), size, m, "Dessous de rampe", false);
+                    }
+                }
+            }
+
             const float th = 0.4f;
             Vector3 d = to - from;
             var rot = Quaternion.LookRotation(d.normalized, Vector3.up);
@@ -190,11 +268,11 @@ public static class MapLibrary
             top.y = height;
             Vector3 bottom = top - tangent * run;
             bottom.y = baseY;
-            Plank(bottom, top, width, m, "Rampe d'accès");
+            Plank(bottom, top, width, m, "Rampe d'accès", true);
         }
 
         /// <summary>Barre horizontale à glisser dessous, avec deux poteaux.</summary>
-        public void SlideBar(Vector3 a, Vector3 b, float groundY, MapMat m, float bottomAbove = 1.15f, float thickness = 0.4f)
+        public void SlideBar(Vector3 a, Vector3 b, float groundY, MapMat m, float bottomAbove = 1.4f, float thickness = 0.4f)
         {
             bool alongX = Mathf.Abs(b.x - a.x) > Mathf.Abs(b.z - a.z);
             float len = alongX ? Mathf.Abs(b.x - a.x) : Mathf.Abs(b.z - a.z);
@@ -274,7 +352,8 @@ public static class MapLibrary
         // Plateformes en escalier vers une tour
         for (int i = 0; i < 5; i++)
             b.Box(new Vector3(-10f - i * 4.5f, 1.2f + i * 1.3f, 40f), new Vector3(2.8f, 0.4f, 2.8f), MapMat.Plat, "Plateforme");
-        b.Box(new Vector3(-37f, 3.6f, 40f), new Vector3(7f, 7.2f, 7f), MapMat.Tall, "Tour");
+        b.Box(new Vector3(-35f, 3.3f, 40f), new Vector3(7f, 6.6f, 7f), MapMat.Tall, "Tour"); // au niveau de la dernière plateforme
+        b.Ramp(new Vector3(-35f, 6.6f, 36.5f), 6.6f, 27f, 2.6f, MapMat.Ramp, 0f); // et une rampe côté sud
 
         // Murs à glisser éparpillés
         foreach (var w in new[] { (new Vector3(-6f, 0f, -16f), true), (new Vector3(16f, 0f, 12f), false), (new Vector3(-40f, 0f, 6f), false), (new Vector3(6f, 0f, -40f), true), (new Vector3(40f, 0f, -36f), true) })
@@ -283,6 +362,8 @@ public static class MapLibrary
             Vector3 off = w.Item2 ? new Vector3(5f, 0f, 0f) : new Vector3(0f, 0f, 5f);
             b.Wall(c - off, c + off, 3.2f, 0.6f, MapMat.Wall, (0.5f, 2.6f, Gap.Crawl));
         }
+
+        ArenaGameplay(b);
 
         var rnd = new System.Random(1234);
         float R(float a, float c) => a + (float)rnd.NextDouble() * (c - a);
@@ -391,6 +472,8 @@ public static class MapLibrary
             }
         }
 
+        RooftopsGameplay(b, heights, spacing, size);
+
         // Place centrale
         b.Box(new Vector3(0f, 0.45f, 0f), new Vector3(3f, 0.9f, 3f), MapMat.Concrete, "Fontaine");
         b.Box(new Vector3(0f, 1.3f, 0f), new Vector3(0.8f, 0.8f, 0.8f), MapMat.Accent, "Fontaine");
@@ -406,7 +489,7 @@ public static class MapLibrary
         const float half = 48f;
         const int n = 8;
         const float cell = 12f;
-        const float wallH = 6f;
+        const float wallH = 5f; // assez bas pour être escaladé (saut face au mur + rebord)
         const float thick = 1.2f; // assez épais pour courir dessus
         b.Floor(half, MapMat.Floor);
         b.Borders(half, 7f, MapMat.Border);
@@ -450,13 +533,21 @@ public static class MapLibrary
         wallN[3, 4] = wallN[4, 4] = wallN[3, 2] = wallN[4, 2] = true;
 
         float origin = -half;
+        int railCount = 0;
         void MazeWall(Vector3 a, Vector3 c, bool plaza)
         {
             double roll = plaza ? 1.0 : rnd.NextDouble();
             if (roll < 0.3) b.Wall(a, c, wallH, thick, MapMat.Wall, (0.5f, 2.6f, Gap.Crawl));
             else if (roll < 0.5) b.Wall(a, c, wallH, thick, MapMat.Wall, (0.5f, 2.6f, Gap.Door));
-            else if (roll < 0.6) b.Wall(a, c, 1.6f, thick, MapMat.Low);
+            else if (roll < 0.6) { b.Wall(a, c, 1.6f, thick, MapMat.Low); return; }
             else b.Wall(a, c, wallH, thick, MapMat.Wall);
+            // Une barre de grind sur le dessus de certains murs hauts
+            if (!plaza && railCount < 12 && rnd.NextDouble() < 0.35)
+            {
+                railCount++;
+                Vector3 d = (c - a).normalized;
+                b.Rail(a + d * 1.6f + Vector3.up * (wallH + 0.3f), c - d * 1.6f + Vector3.up * (wallH + 0.3f), false);
+            }
         }
         float ext = thick / 2f;
         for (int x = 0; x < n; x++)
@@ -467,20 +558,33 @@ public static class MapLibrary
                 if (x < n - 1 && wallE[x, z])
                 {
                     float wx = origin + (x + 1) * cell;
-                    MazeWall(new Vector3(wx, 0f, origin + z * cell - ext), new Vector3(wx, 0f, origin + (z + 1) * cell + ext), false);
+                    // Deux murs alignés ne se chevauchent pas (sinon leurs dessus scintillent)
+                    float zs = z > 0 && wallE[x, z - 1] ? ext : -ext;
+                    MazeWall(new Vector3(wx, 0f, origin + z * cell + zs), new Vector3(wx, 0f, origin + (z + 1) * cell + ext), false);
                 }
                 if (z < n - 1 && wallN[x, z])
                 {
                     float wz = origin + (z + 1) * cell;
-                    MazeWall(new Vector3(origin + x * cell - ext, 0f, wz), new Vector3(origin + (x + 1) * cell + ext, 0f, wz), plazaEdge);
+                    float xs = x > 0 && wallN[x - 1, z] ? ext : -ext;
+                    MazeWall(new Vector3(origin + x * cell + xs, 0f, wz), new Vector3(origin + (x + 1) * cell + ext, 0f, wz), plazaEdge);
                 }
             }
         }
 
         // Rampes de la place vers le dessus des murs : on peut ensuite courir sur tout le labyrinthe
         float north = origin + 5 * cell, south = origin + 3 * cell;
-        b.Plank(new Vector3(-0.5f, 0f, north - thick / 2f - 1.4f), new Vector3(10.5f, wallH, north - thick / 2f - 1.4f), 2.6f, MapMat.Ramp, "Rampe vers les murs");
-        b.Plank(new Vector3(0.5f, 0f, south + thick / 2f + 1.4f), new Vector3(-10.5f, wallH, south + thick / 2f + 1.4f), 2.6f, MapMat.Ramp, "Rampe vers les murs");
+        b.Plank(new Vector3(-0.5f, 0f, north - thick / 2f - 1.4f), new Vector3(10.5f, wallH, north - thick / 2f - 1.4f), 2.6f, MapMat.Ramp, "Rampe vers les murs", true);
+        b.Plank(new Vector3(0.5f, 0f, south + thick / 2f + 1.4f), new Vector3(-10.5f, wallH, south + thick / 2f + 1.4f), 2.6f, MapMat.Ramp, "Rampe vers les murs", true);
+
+        // Accélérations vers les rampes de la place, tremplins vers le haut des murs dans les coins
+        b.BoostPad(new Vector3(-3.5f, 0f, north - thick / 2f - 1.4f), 90f);
+        b.BoostPad(new Vector3(3.5f, 0f, south + thick / 2f + 1.4f), -90f);
+        foreach (var cellPos in new[] { new Vector2Int(1, 1), new Vector2Int(6, 1), new Vector2Int(1, 6), new Vector2Int(6, 6) })
+        {
+            Vector3 cc = new Vector3(origin + (cellPos.x + 0.5f) * cell, 0f, origin + (cellPos.y + 0.5f) * cell);
+            if (wallE[cellPos.x, cellPos.y]) b.JumpPad(cc + new Vector3(cell / 2f - 2.6f, 0f, 0f), wallH, 90f, 2f);
+            else if (wallN[cellPos.x, cellPos.y]) b.JumpPad(cc + new Vector3(0f, 0f, cell / 2f - 2.6f), wallH, 0f, 2f);
+        }
 
         // Tour centrale, par sauts muraux dans le puits au sud, ou par le haut des murs
         b.Box(new Vector3(0f, 4f, 2f), new Vector3(3.2f, 8f, 3.2f), MapMat.Tall, "Tour");
@@ -528,8 +632,8 @@ public static class MapLibrary
                 b.Box(new Vector3(t.x, l1 - slab / 2f, t.z), new Vector3(size, slab, size), MapMat.Wood, "Plancher");
                 float rampX = t.x - sx * 4.5f;
                 float rampRun = (l2 - l1) / Mathf.Tan(25f * Mathf.Deg2Rad);
-                b.SlabWithHole(t, size, size, l2, slab, new Rect(rampX - 1.8f, t.z - 4.5f, 3.6f, rampRun + 2f), MapMat.Wood);
-                b.Plank(new Vector3(rampX, l1, t.z - 4.5f + rampRun + 1.5f), new Vector3(rampX, l2, t.z - 4.5f + 1f), 2.6f, MapMat.Ramp, "Rampe intérieure");
+                b.SlabWithHole(t, size, size, l2, slab, new Rect(rampX - 1.8f, t.z - 3.5f, 3.6f, rampRun + 1f), MapMat.Wood); // le trou s'arrête au sommet de la rampe
+                b.Plank(new Vector3(rampX, l1, t.z - 3.5f + rampRun), new Vector3(rampX, l2, t.z - 3.5f), 2.6f, MapMat.Ramp, "Rampe intérieure", true);
 
                 // Accès depuis le sol : rampe extérieure côté centre
                 b.FaceRamp(t, e, new Vector3(-sx, 0f, 0f), l1, 2.8f, MapMat.Ramp, 25f);
@@ -584,9 +688,10 @@ public static class MapLibrary
         {
             b.Box(new Vector3(c.x - 1.6f, 1.1f, c.z), new Vector3(0.6f, 2.2f, 4f), MapMat.Concrete, "Tunnel");
             b.Box(new Vector3(c.x + 1.6f, 1.1f, c.z), new Vector3(0.6f, 2.2f, 4f), MapMat.Concrete, "Tunnel");
-            b.Box(new Vector3(c.x, 1.7f, c.z), new Vector3(2.6f, 1f, 4f), MapMat.Concrete, "Tunnel");
+            b.Box(new Vector3(c.x, 1.9f, c.z), new Vector3(2.6f, 1f, 4f), MapMat.Concrete, "Tunnel");
         }
 
+        ConstructionGameplay(b, tc, size, l1, l2);
         b.SpawnRing(10f, 14);
     }
 }

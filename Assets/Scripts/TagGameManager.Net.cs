@@ -37,7 +37,8 @@ public partial class TagGameManager
         else if (Session == SessionType.Client && net.Connected && Locals.Count > 0 && Locals[0].runner != null)
         {
             var me = Locals[0];
-            net.SendState(me.runner.transform.position, me.runner.transform.eulerAngles.y, me.parkour != null && me.parkour.Crouched);
+            net.SendState(me.runner.transform.position, me.runner.transform.eulerAngles.y, me.parkour != null && me.parkour.Crouched,
+                me.runner.SpawnSeq, me.runner.Checkpoint, me.runner.FinishTime);
         }
     }
 
@@ -57,6 +58,8 @@ public partial class TagGameManager
             }
             var r = CreateRemotePlayer(p);
             SpawnPoint(Random.Range(0, 8), 8, out Vector3 pos, out float yaw);
+            r.StartPos = pos;
+            r.StartYaw = yaw;
             TeleportRunner(r, pos, yaw);
             r.SpawnSeq++;
         }
@@ -85,10 +88,16 @@ public partial class TagGameManager
         return r;
     }
 
-    void OnPeerState(NetSession.Peer p, Vector3 pos, float yaw, bool crouched)
+    void OnPeerState(NetSession.Peer p, Vector3 pos, float yaw, bool crouched, int seq, int cp, float fin)
     {
         var r = TagRunner.All.FirstOrDefault(x => x.ownerId == p.id);
         if (r == null) return;
+        // La course du client ne compte que pour la manche en cours (pas un message d'avant le redémarrage)
+        if ((short)seq == (short)r.SpawnSeq)
+        {
+            r.Checkpoint = cp;
+            r.FinishTime = fin;
+        }
         var px = r.GetComponent<NetProxy>();
         if (px) px.SetTarget(pos, yaw, false);
         if (r.visual) r.visual.SetCrouched(crouched);
@@ -99,7 +108,9 @@ public partial class TagGameManager
         if (!byNetId.TryGetValue(fromNetId, out var from) || from == null || from.ownerId != p.id) return;
         if (!byNetId.TryGetValue(toNetId, out var to) || to == null || to == from) return;
         // Tolérance pour le décalage réseau
-        if ((to.transform.position - from.transform.position).magnitude > Slap.Range + 2.5f) return;
+        // Tolérance pour le décalage réseau (plus large par Internet, où le délai est plus long)
+        float tolerance = net != null && net.UsesRelay ? 4f : 2.5f;
+        if ((to.transform.position - from.transform.position).magnitude > Slap.Range + 0.45f + tolerance) return;
         from.SlapCount++;
         if (from.visual) from.visual.TriggerSwing();
         AudioSource.PlayClipAtPoint(Sfx.Clap, to.transform.position + Vector3.up, 0.9f);
@@ -171,6 +182,8 @@ public partial class TagGameManager
             var peer = r.ownerId > 0 ? net.FindPeer(r.ownerId) : null;
             w.Write((short)(peer?.impulseSeq ?? 0));
             NetSession.WriteV3(w, peer?.impulse ?? Vector3.zero);
+            w.Write((short)r.Checkpoint);
+            w.Write(r.FinishTime);
         }
         return ms.ToArray();
     }
@@ -222,6 +235,8 @@ public partial class TagGameManager
             int lastTagger = rd.ReadInt16();
             int impSeq = rd.ReadInt16();
             Vector3 imp = NetSession.ReadV3(rd);
+            int checkpoint = rd.ReadInt16();
+            float finish = rd.ReadSingle();
 
             seen.Add(netId);
             bool own = ownerId == net.MyId;
@@ -233,6 +248,8 @@ public partial class TagGameManager
                     AddLocalSlot(0, 1, new CombinedInput(), name, look, sign, netId, ownerId);
                     r = Locals[0].runner;
                     Locals[0].parkour.Teleport(pos, yaw);
+                    r.StartPos = pos;
+                    r.StartYaw = yaw;
                 }
                 else
                 {
@@ -251,8 +268,13 @@ public partial class TagGameManager
             {
                 if (spawnSeq != r.SpawnSeq)
                 {
+                    // Nouvelle manche (ou replacement par l'hôte) : départ et course remis à zéro
                     r.SpawnSeq = spawnSeq;
                     Locals[0].parkour.Teleport(pos, yaw);
+                    r.StartPos = pos;
+                    r.StartYaw = yaw;
+                    r.Checkpoint = checkpoint;
+                    r.FinishTime = finish;
                 }
                 if (impSeq != r.LastImpulseSeq)
                 {
@@ -269,6 +291,8 @@ public partial class TagGameManager
                 if (r.visual) r.visual.SetCrouched((flags & 2) != 0);
                 if (slaps > r.SlapCount && r.visual) r.visual.TriggerSwing();
                 r.SlapCount = slaps;
+                r.Checkpoint = checkpoint;
+                r.FinishTime = finish;
             }
 
             if (hits > r.HitCount)
@@ -314,7 +338,7 @@ public partial class TagGameManager
         if (phase != Phase)
         {
             Phase = phase;
-            if (phase == GamePhase.Playing) Paused = false;
+            if (phase == GamePhase.Playing) { Paused = false; ResetParkourRound(); }
             if (phase == GamePhase.Over) Log("[Jeu du Chat] Fin de la manche : " + ResultsHeadline());
             if (phase == GamePhase.Lobby && Locals.Count > 0) DestroyRunners();
         }

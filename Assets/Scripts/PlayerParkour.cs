@@ -82,6 +82,14 @@ public class PlayerParkour : MonoBehaviour
     int spectateIndex;
     AudioSource steps;
 
+    // Grind (barres de skate) et plaques d'accélération / tremplins
+    bool grinding;
+    MapRail grindRail;
+    float grindT, grindSpeed, grindCooldownUntil, grindFxAt, padCooldownUntil, boostSpeed;
+    int grindDir;
+    MapRail lastRail;
+    public bool IsGrinding => grinding;
+
     public float HorizontalSpeed => new Vector3(velocity.x, 0f, velocity.z).magnitude;
     public bool IsWallRunning => wallRunning;
     public bool IsSliding => sliding;
@@ -107,6 +115,8 @@ public class PlayerParkour : MonoBehaviour
     public void Teleport(Vector3 pos, float newYaw)
     {
         mantling = false;
+        grinding = false;
+        boostSpeed = 0f;
         cc.enabled = false;
         transform.position = pos;
         cc.enabled = true;
@@ -169,6 +179,13 @@ public class PlayerParkour : MonoBehaviour
             return;
         }
 
+        if (grinding)
+        {
+            UpdateGrind(dt, crouchPressed);
+            UpdateCamera(dt);
+            return;
+        }
+
         bool grounded = cc.isGrounded;
         if (grounded)
         {
@@ -196,6 +213,38 @@ public class PlayerParkour : MonoBehaviour
         Vector3 wish = transform.forward * move.y + transform.right * move.x;
         if (wish.sqrMagnitude > 1f) wish.Normalize();
         Vector3 hv = new Vector3(velocity.x, 0f, velocity.z);
+
+        // --- Plaques : accélération (on garde l'élan un moment) ou tremplin ---
+        var map = gm != null ? gm.CurrentMap : null;
+        if (map != null && map.pads.Count > 0)
+        {
+            Vector3 feet = transform.position + Vector3.up * 0.3f;
+            foreach (var pad in map.pads)
+            {
+                if (!pad.zone.Contains(feet)) continue;
+                if (pad.launch > 0f)
+                {
+                    if (Time.time < padCooldownUntil) continue;
+                    padCooldownUntil = Time.time + 0.5f;
+                    velocity.y = pad.launch;
+                    lastGroundedTime = -10f;
+                    grounded = false;
+                    if (pad.speed > 0f) hv += pad.dir * pad.speed;
+                    AddShake(0.6f);
+                    Fx.Puff(transform.position, 8);
+                    steps.pitch = 1.6f;
+                    steps.PlayOneShot(Sfx.Land, 0.8f);
+                }
+                else
+                {
+                    if (boostSpeed < pad.speed - 1f) { steps.pitch = 1.8f; steps.PlayOneShot(Sfx.Step, 0.6f); }
+                    boostSpeed = Mathf.Max(boostSpeed, pad.speed);
+                    float along = Vector3.Dot(hv, pad.dir);
+                    hv = pad.dir * Mathf.Max(along, pad.speed) + (hv - pad.dir * along) * 0.3f;
+                }
+            }
+        }
+        boostSpeed = Mathf.MoveTowards(boostSpeed, 0f, 6f * dt);
 
         // --- Glissade / accroupi ---
         if (crouchPressed && grounded && !sliding && hv.magnitude >= slideMinSpeed)
@@ -249,11 +298,19 @@ public class PlayerParkour : MonoBehaviour
             }
         }
 
+        // --- Grind : en l'air, on se pose sur une barre ---
+        if (!grounded && !crouched && map != null && map.rails.Count > 0 && velocity.y <= 3f && TryStartGrind(map, hv))
+        {
+            UpdateCamera(dt);
+            return;
+        }
+
         // --- Course sur les murs ---
         if (!grounded && !crouched) UpdateWallRun(move, hv);
         else if (wallRunning) StopWallRun();
 
         float targetSpeed = crouched ? crouchSpeed : (sprintHeld && move.y > 0.1f ? sprintSpeed : runSpeed);
+        if (move.y > 0.1f && !crouched) targetSpeed = Mathf.Max(targetSpeed, boostSpeed);
 
         if (wallRunning)
         {
@@ -267,6 +324,8 @@ public class PlayerParkour : MonoBehaviour
         else if (sliding)
         {
             hv = Vector3.MoveTowards(hv, Vector3.zero, slideFriction * dt);
+            // On peut diriger un peu sa glissade
+            if (wish.sqrMagnitude > 0.01f && hv.sqrMagnitude > 0.01f) hv = Vector3.RotateTowards(hv, wish.normalized * hv.magnitude, 1.4f * dt, 0f);
             hv += wish * 3f * dt;
             // Glisser dans une pente fait accélérer
             if (Physics.Raycast(transform.position + Vector3.up * 0.3f, Vector3.down, out RaycastHit ground, 0.8f, ParkourUtil.Mask, QueryTriggerInteraction.Ignore) && ground.normal.y < 0.98f)
@@ -320,7 +379,17 @@ public class PlayerParkour : MonoBehaviour
         {
             float g = gravity * ((velocity.y < 0f || !jumpHeld) ? fallMultiplier : 1f);
             velocity.y -= g * dt;
-            if (grounded && velocity.y < -2f) velocity.y = -2f;
+            if (grounded && velocity.y <= 0f)
+            {
+                // Collé au sol dans les pentes (sinon on décolle en dévalant une rampe à pleine vitesse)
+                float stick = 2f;
+                if (Physics.Raycast(transform.position + Vector3.up * 0.3f, Vector3.down, out RaycastHit slope, 1.2f, ParkourUtil.Mask, QueryTriggerInteraction.Ignore) && slope.normal.y > 0.5f && slope.normal.y < 0.999f)
+                {
+                    float tan = Mathf.Sqrt(1f - slope.normal.y * slope.normal.y) / slope.normal.y;
+                    stick += new Vector2(hv.x, hv.z).magnitude * tan * 1.2f;
+                }
+                velocity.y = -stick;
+            }
         }
 
         velocity.x = hv.x;
@@ -434,7 +503,7 @@ public class PlayerParkour : MonoBehaviour
             if (Vector3.Dot(hit.normal, lastWallNormal) < 0.5f) wallRunTimer = 0f;
             if (wallRunTimer >= wallRunMaxTime) return;
             wallRunning = true;
-            velocity.y = Mathf.Max(velocity.y, 1.5f);
+            velocity.y = Mathf.Clamp(velocity.y, 1.5f, 3.5f); // petite montée, pas une fusée le long du mur
         }
         else if (wallRunTimer >= wallRunMaxTime)
         {
@@ -484,12 +553,103 @@ public class PlayerParkour : MonoBehaviour
         }
     }
 
+    // ---------------------------------------------------------------- Grind
+
+    bool TryStartGrind(MapInfo map, Vector3 hv)
+    {
+        Vector3 feet = transform.position;
+        foreach (var rail in map.rails)
+        {
+            if (rail == lastRail && Time.time < grindCooldownUntil) continue;
+            Vector3 ab = rail.b - rail.a;
+            float len = ab.magnitude;
+            if (len < 0.5f) continue;
+            Vector3 dir = ab / len;
+            float t = Mathf.Clamp(Vector3.Dot(feet - rail.a, dir), 0f, len);
+            Vector3 p = rail.a + dir * t;
+            Vector3 flat = feet - p;
+            float dy = flat.y - 0.1f;
+            flat.y = 0f;
+            if (flat.magnitude > 0.95f || dy < -0.7f || dy > 0.9f) continue; // barre « aimantée » : facile à attraper
+            if (t < 0.3f || t > len - 0.3f) continue;
+
+            grinding = true;
+            grindRail = rail;
+            grindT = t;
+            Vector3 flatDir = new Vector3(dir.x, 0f, dir.z);
+            float along = flatDir.sqrMagnitude > 0.001f ? Vector3.Dot(hv, flatDir.normalized) : 0f;
+            grindDir = along >= 0f ? 1 : -1;
+            grindSpeed = Mathf.Max(Mathf.Abs(along), 11f);
+            sliding = false;
+            wallRunning = false;
+            climbing = false;
+            Fx.Puff(p, 6);
+            steps.pitch = 2f;
+            steps.PlayOneShot(Sfx.Land, 0.7f);
+            return true;
+        }
+        return false;
+    }
+
+    void StopGrind(float cooldown = 0.35f)
+    {
+        grinding = false;
+        lastRail = grindRail;
+        grindCooldownUntil = Time.time + cooldown;
+    }
+
+    void UpdateGrind(float dt, bool crouchPressed)
+    {
+        Vector3 ab = grindRail.b - grindRail.a;
+        float len = ab.magnitude;
+        Vector3 dir = ab / len * grindDir;
+
+        // Ça accélère dans les descentes, ça ralentit un peu dans les montées
+        grindSpeed = Mathf.Clamp(grindSpeed + (-dir.y * 24f + 1.5f) * dt, 6f, 24f);
+        grindT += grindSpeed * dt * grindDir;
+        velocity = dir * grindSpeed;
+
+        bool jump = Time.time - lastJumpPressedTime < jumpBuffer;
+        if (jump)
+        {
+            lastJumpPressedTime = -10f;
+            StopGrind();
+            velocity.y = jumpSpeed + Mathf.Max(0f, velocity.y);
+            Vector3 h = new Vector3(velocity.x, 0f, velocity.z);
+            velocity.x = h.x * 1.05f;
+            velocity.z = h.z * 1.05f;
+            lastGroundedTime = -10f;
+            return;
+        }
+        if (crouchPressed) { StopGrind(); return; }
+        if (grindT < 0f || grindT > len)
+        {
+            // Bout de la barre : on s'envole avec l'élan
+            StopGrind(0.2f);
+            velocity.y = Mathf.Max(velocity.y, 1.5f);
+            return;
+        }
+
+        Vector3 target = grindRail.a + ab / len * grindT + Vector3.up * 0.1f;
+        cc.Move(target - transform.position);
+        if ((transform.position - target).sqrMagnitude > 0.09f) { StopGrind(); return; } // bloqué par un obstacle
+
+        if (Time.time >= grindFxAt)
+        {
+            grindFxAt = Time.time + 0.07f;
+            Fx.Puff(transform.position, 1);
+            steps.pitch = Random.Range(1.7f, 2.1f);
+            steps.PlayOneShot(Sfx.Step, 0.18f);
+        }
+        airPeakY = transform.position.y;
+    }
+
     // ---------------------------------------------------------------- Caméra
 
     void UpdateCamera(float dt)
     {
         if (cam == null) return;
-        float targetRoll = wallRunning ? (wallOnRight ? 12f : -12f) : 0f;
+        float targetRoll = wallRunning ? (wallOnRight ? 12f : -12f) : grinding ? 4f * grindDir : 0f;
         camRoll = Mathf.Lerp(camRoll, targetRoll, 10f * dt);
 
         landDip = Mathf.MoveTowards(landDip, 0f, dt * 1.2f);

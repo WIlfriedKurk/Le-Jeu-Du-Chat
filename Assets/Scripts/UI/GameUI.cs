@@ -122,6 +122,22 @@ public partial class GameUI : MonoBehaviour
         yield return new WaitForSeconds(10f); Snap("12_bombe_suite");
         manager.bombFuse = savedFuse;
         manager.StopSession();
+
+        // Les deux parcours, et les options ouvertes en pleine partie
+        for (int m = 5; m <= 7; m++)
+        {
+            manager.SetMode(GameMode.Parkour);
+            manager.SetMap(m);
+            manager.StartLocal(1);
+            yield return new WaitForSeconds(4f); Snap($"13_parcours_{m}");
+            yield return wait;
+        }
+        manager.OpenMenuInGame();
+        OpenOptionsOverlay();
+        yield return wait; Snap("14_options_en_jeu"); yield return wait;
+        manager.StopSession();
+        manager.SetMode(GameMode.Classique);
+        manager.SetMap(savedMap);
         manager.Mode = savedMode;
         manager.RoundLength = savedLength;
         manager.LocalPlayerCount = savedLocals;
@@ -155,10 +171,17 @@ public partial class GameUI : MonoBehaviour
             lastPhase = phase;
         }
 
-        Show(menuLayer, inMenu);
+        // Échap partout : revient en arrière (options, touches, sous-menus, résultats)
+        bool listening = listenAction >= 0;
+        if (Input.GetKeyDown(KeyCode.Escape) && !listening) HandleEscape(phase);
+
+        // Options ouvertes en jeu : refermées si on reprend la partie
+        if (optionsOverlay && phase == GamePhase.Playing && !manager.Paused && !manager.ShowOnlineMenu) CloseOptions();
+
+        Show(menuLayer, inMenu || optionsOverlay);
         Show(hudLayer, !inMenu);
-        if (inMenu) UpdateMenus();
-        else
+        if (inMenu || optionsOverlay) UpdateMenus();
+        if (!inMenu)
         {
             if (Input.GetKeyDown(KeyCode.H)) helpVisible = !helpVisible;
             UpdateHud();
@@ -166,10 +189,24 @@ public partial class GameUI : MonoBehaviour
         UpdateOverlays();
         UpdateToasts();
         UpdateGamepadNav();
+        manager.UiBlocksEscape = optionsOverlay || listenAction >= 0;
+    }
+
+    void HandleEscape(GamePhase phase)
+    {
+        if (optionsOverlay)
+        {
+            if (current == MenuPage.Keys) Go(MenuPage.Options);
+            else CloseOptions();
+            return;
+        }
+        if (phase == GamePhase.Over) { manager.StopSession(); return; }
+        if (phase == GamePhase.Menu || phase == GamePhase.Lobby) NavBack(); // même chose que B à la manette
     }
 
     void OnPhaseChanged(GamePhase from, GamePhase to)
     {
+        if (optionsOverlay) { optionsOverlay = false; listenAction = -1; SaveUiPrefs(); }
         if (to == GamePhase.Menu)
         {
             hostIps = null;

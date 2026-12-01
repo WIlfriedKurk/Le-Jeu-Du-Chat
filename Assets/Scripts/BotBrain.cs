@@ -31,7 +31,10 @@ public class BotBrain : MonoBehaviour
     float nextThink, lastThink, nextSlap, lastJump, stunUntil, wanderAngle;
     TagRunner chaseTarget, ignored, lastChaseTarget;
     float bestChaseDist = float.MaxValue, noProgress, detourUntil;
-    Vector3 detourDir;
+    Vector3 detourDir, unstickPos;
+    float unstickCheckAt, padCooldownUntil;
+    readonly Vector3[] trail = new Vector3[3];
+    int trailIdx, trailCount;
     float ignoreUntil, unreachableTime;
     bool mantling;
     Vector3 mantleFrom, mantleTo;
@@ -128,6 +131,21 @@ public class BotBrain : MonoBehaviour
             lastJump = Time.time;
         }
 
+        // Tremplins : les bots s'en servent aussi pour monter sur les toits
+        var map = gm != null ? gm.CurrentMap : null;
+        if (map != null && Time.time >= padCooldownUntil)
+        {
+            Vector3 feet = transform.position + Vector3.up * 0.3f;
+            foreach (var pad in map.pads)
+            {
+                if (pad.launch <= 0f || !pad.zone.Contains(feet)) continue;
+                velocity.y = Mathf.Sqrt(pad.launch * pad.launch * gravity / 37.8f);
+                padCooldownUntil = Time.time + 0.6f;
+                grounded = false;
+                break;
+            }
+        }
+
         velocity.y -= gravity * dt;
         if (grounded && velocity.y < -2f) velocity.y = -2f;
 
@@ -172,6 +190,31 @@ public class BotBrain : MonoBehaviour
     {
         Vector3 pos = transform.position;
         float half = gm != null ? gm.arenaHalfSize : 40f;
+
+        // Coincé (contre un mur, dans un coin) quelle que soit l'intention : détour sur le côté
+        if (Time.time >= unstickCheckAt)
+        {
+            bool wanted = desiredDir.sqrMagnitude > 0.01f;
+            // Va-et-vient sur place (cul-de-sac, coin) : sur 4,5 s on n'a presque pas avancé
+            Vector3 oldest = trail[trailIdx];
+            bool pacing = trailCount >= trail.Length && Vector3.Distance(pos, oldest) < 1.6f;
+            if (wanted && Time.time >= detourUntil && (Vector3.Distance(pos, unstickPos) < 0.6f || pacing))
+            {
+                detourUntil = Time.time + (pacing ? Random.Range(2.5f, 3.5f) : Random.Range(1.2f, 2.2f));
+                detourDir = Quaternion.Euler(0f, Random.Range(100f, 260f), 0f) * (desiredDir.sqrMagnitude > 0.01f ? desiredDir : transform.forward);
+                trailCount = 0;
+            }
+            trail[trailIdx] = pos;
+            trailIdx = (trailIdx + 1) % trail.Length;
+            trailCount++;
+            unstickPos = pos;
+            unstickCheckAt = Time.time + 1.5f;
+        }
+        if (Time.time < detourUntil)
+        {
+            desiredDir = PickDirection(pos, detourDir, 0.5f, half);
+            return;
+        }
 
         if (runner.IsIt)
         {

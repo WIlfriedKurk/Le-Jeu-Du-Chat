@@ -48,7 +48,7 @@ public partial class GameUI
 
     void UpdateMenus()
     {
-        if (manager.Phase == GamePhase.Lobby && current != MenuPage.Lobby) Go(MenuPage.Lobby);
+        if (manager.Phase == GamePhase.Lobby && current != MenuPage.Lobby && !optionsOverlay) Go(MenuPage.Lobby);
         if (manager.Phase == GamePhase.Menu && current == MenuPage.Lobby) Go(MenuPage.Online);
 
         foreach (var r in menuRefreshers) r();
@@ -91,14 +91,17 @@ public partial class GameUI
         side.Add(B("Personnage", () => Go(MenuPage.Character)));
         side.Add(B("Options", () => Go(MenuPage.Options)));
         side.Add(B("Quitter", () => { SaveUiPrefs(); Application.Quit(); }, "btn-ghost"));
-        side.Add(L("Version 0.4", "version"));
+        side.Add(L("Version 0.6", "version"));
         return page;
     }
 
     // ---------------------------------------------------------------- Blocs de réglages réutilisables
 
-    VisualElement ModeCards(Func<bool> editable)
+    /// <summary>forNext : choix pour la manche suivante (écran des résultats) au lieu du réglage actuel.</summary>
+    VisualElement ModeCards(Func<bool> editable, bool compact = false, bool forNext = false)
     {
+        modeCompact = compact;
+        modeForNext = forNext;
         var cards = V("cards");
         cards.Add(ModeCard(GameMode.Classique, "MODE 1", "Chat classique",
             "Le chat transmet son rôle d'une claque. À la fin, celui qui a été chat le plus longtemps perd.", editable));
@@ -106,22 +109,27 @@ public partial class GameUI
             "Chaque claque d'un chat contamine un survivant, qui chasse à son tour. Le dernier survivant gagne.", editable));
         cards.Add(ModeCard(GameMode.Bombe, "MODE 3", "Bombe",
             "Le porteur de la bombe a 30 secondes pour la refiler d'une claque. Sinon il explose et regarde la suite. Le dernier debout gagne.", editable));
+        cards.Add(ModeCard(GameMode.Parkour, "MODE 4", "Parkour",
+            "Une course chronométrée sur un parcours. Si tu tombes, tu repars du dernier checkpoint. Le plus rapide gagne (sans bots).", editable));
         return cards;
     }
 
+    bool modeCompact, modeForNext;
+
     VisualElement ModeCard(GameMode mode, string tag, string title, string text, Func<bool> editable)
     {
-        var c = V("card");
+        var c = V(modeCompact ? "card card-compact" : "card");
         c.Add(L(tag, "card-tag"));
         c.Add(L(title, "card-title"));
-        c.Add(L(text, "card-text"));
-        Action select = () => { if (editable()) manager.Mode = mode; };
+        if (!modeCompact) c.Add(L(text, "card-text"));
+        bool next = modeForNext;
+        Action select = () => { if (!editable()) return; if (next) manager.SetNextMode(mode); else manager.SetMode(mode); };
         c.RegisterCallback<ClickEvent>(_ => select());
         c.focusable = true;
         c.userData = select;
         menuRefreshers.Add(() =>
         {
-            c.EnableInClassList("selected", manager.Mode == mode);
+            c.EnableInClassList("selected", (next ? manager.NextMode : manager.Mode) == mode);
             c.EnableInClassList("locked", !editable());
         });
         return c;
@@ -210,8 +218,9 @@ public partial class GameUI
         return f;
     }
 
-    VisualElement MapCards(Func<bool> editable)
+    VisualElement MapCards(Func<bool> editable, bool compact = false, bool forNext = false)
     {
+        bool next = forNext;
         var cards = V("cards");
         for (int i = 0; i < MapLibrary.Count; i++)
         {
@@ -219,14 +228,16 @@ public partial class GameUI
             var c = V("card card-compact");
             c.Add(L(MapLibrary.Tags[i], "card-tag"));
             c.Add(L(MapLibrary.Names[i], "card-title"));
-            c.Add(L(MapLibrary.Descriptions[i], "card-text"));
-            Action pick = () => { if (editable()) manager.SetMap(id); };
+            if (!compact) c.Add(L(MapLibrary.Descriptions[i], "card-text"));
+            Action pick = () => { if (!editable()) return; if (next) manager.NextMap = id; else manager.SetMap(id); };
             c.RegisterCallback<ClickEvent>(_ => pick());
             c.focusable = true;
             c.userData = pick;
             menuRefreshers.Add(() =>
             {
-                c.EnableInClassList("selected", manager.MapId == id);
+                bool parkour = (next ? manager.NextMode : manager.Mode) == GameMode.Parkour;
+                Show(c, MapLibrary.IsParkour(id) == parkour); // cartes de parcours en mode Parkour seulement
+                c.EnableInClassList("selected", (next ? manager.NextMap : manager.MapId) == id);
                 c.EnableInClassList("locked", !editable());
             });
             cards.Add(c);
@@ -235,19 +246,39 @@ public partial class GameUI
     }
 
     /// <summary>Cartes sur deux lignes (pour la colonne étroite du salon).</summary>
-    VisualElement MapCardsGrid(Func<bool> editable)
+    VisualElement MapCardsGrid(Func<bool> editable, bool forNext = false)
     {
-        var all = MapCards(editable);
+        const int perLine = 3;
+        var all = MapCards(editable, true, forNext);
         var grid = V();
         var cards = all.Children().ToList();
-        for (int i = 0; i < cards.Count; i += 2)
+        bool? lastKind = null;
+        // Les lignes sont refaites quand on passe d'un mode de chat au Parkour (cartes différentes)
+        menuRefreshers.Add(() =>
         {
-            var line = V("cards");
-            line.style.marginBottom = 12;
-            line.Add(cards[i]);
-            if (i + 1 < cards.Count) line.Add(cards[i + 1]);
-            grid.Add(line);
-        }
+            bool kind = (forNext ? manager.NextMode : manager.Mode) == GameMode.Parkour;
+            if (lastKind == kind) return;
+            lastKind = kind;
+            grid.Clear();
+            var visible = cards.Where((c, i) => MapLibrary.IsParkour(i) == kind).ToList();
+            for (int i = 0; i < visible.Count; i += perLine)
+            {
+                var line = V("cards");
+                line.style.marginBottom = 12;
+                for (int k = i; k < i + perLine; k++)
+                {
+                    if (k < visible.Count) { line.Add(visible[k]); continue; }
+                    var filler = V("card-compact");
+                    filler.style.flexGrow = 1;
+                    filler.style.flexBasis = 0;
+                    filler.style.marginLeft = 8;
+                    filler.style.marginRight = 8;
+                    filler.style.visibility = Visibility.Hidden;
+                    line.Add(filler);
+                }
+                grid.Add(line);
+            }
+        });
         return grid;
     }
 
@@ -488,14 +519,14 @@ public partial class GameUI
         var modeTitle = L("MODE DE JEU", "h2");
         modeTitle.style.marginTop = 0;
         lobbySettings.Add(modeTitle);
-        lobbySettings.Add(ModeCards(isHost));
+        lobbySettings.Add(ModeCards(isHost, true));
         lobbySettings.Add(L("CARTE", "h2"));
         lobbySettings.Add(MapCardsGrid(isHost));
         lobbySettings.Add(SettingsRow(isHost));
         right.Add(lobbySettings);
 
         lobbyStart = B("Lancer la partie", () => { SaveUiPrefs(); manager.BeginOnlineRound(); }, "btn-primary");
-        p.Add(Footer(B("Quitter le salon", () => manager.StopSession(), "btn-ghost"), lobbyStart));
+        p.Add(Footer(B("Quitter le salon", () => manager.StopSession(), "btn-ghost"), B("Options", OpenOptionsOverlay, "btn-ghost"), lobbyStart));
         return page;
     }
 
@@ -513,7 +544,7 @@ public partial class GameUI
         Show(lobbySpinner, !connected);
         lobbyStatus.text = hostWaiting ? "Création du salon…"
             : connected ? "Connecté ! En attente que l'hôte lance la partie…"
-            : net != null && net.UsesRelay ? $"Connexion au salon {net.JoinCode}…" : $"Connexion à {manager.JoinAddress}…";
+            : net != null && net.UsesRelay ? $"Connexion au salon {net.JoinCode}{(net.ViaWebSocket ? " (par WebSocket)" : "")}…" : $"Connexion à {manager.JoinAddress}…";
         lobbySpinner.style.rotate = new Rotate(new Angle(Time.time * 300f, AngleUnit.Degree));
         Show(lobbySettings, host || connected);
 
@@ -567,6 +598,27 @@ public partial class GameUI
 
     // ---------------------------------------------------------------- Options
 
+    /// <summary>Options ouvertes par-dessus le salon ou la partie (pause, menu en ligne).</summary>
+    bool optionsOverlay;
+
+    void OpenOptionsOverlay()
+    {
+        optionsOverlay = true;
+        Go(MenuPage.Options);
+    }
+
+    void CloseOptions()
+    {
+        SaveUiPrefs();
+        listenAction = -1;
+        if (optionsOverlay)
+        {
+            optionsOverlay = false;
+            Go(manager.Phase == GamePhase.Lobby ? MenuPage.Lobby : MenuPage.Title);
+        }
+        else Go(MenuPage.Title);
+    }
+
     VisualElement BuildOptions()
     {
         var page = V("screen-center");
@@ -592,7 +644,7 @@ public partial class GameUI
         p.Add(Seg("Aide en jeu", new[] { true, false }, b => b ? "Affichée" : "Cachée",
             () => helpVisible, b => helpVisible = b, () => true));
 
-        p.Add(Footer(B("Retour", () => { SaveUiPrefs(); Go(MenuPage.Title); }, "btn-primary")));
+        p.Add(Footer(B("Retour", CloseOptions, "btn-primary")));
         return page;
     }
 }

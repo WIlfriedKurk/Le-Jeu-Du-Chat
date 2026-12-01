@@ -17,6 +17,7 @@ public partial class GameUI
     VisualElement ActiveNavContainer()
     {
         var ph = manager.Phase;
+        if (optionsOverlay) return pages.TryGetValue(current, out var o) ? o : null;
         if (ph == GamePhase.Playing && manager.Paused) return pausePage;
         if (ph == GamePhase.Playing && manager.ShowOnlineMenu) return onlineMenuPage;
         if (ph == GamePhase.Over) return resultsPage;
@@ -151,9 +152,16 @@ public partial class GameUI
 
     void NavBack()
     {
+        if (optionsOverlay)
+        {
+            if (current == MenuPage.Keys) Go(MenuPage.Options);
+            else CloseOptions();
+            return;
+        }
         var ph = manager.Phase;
         if (ph == GamePhase.Playing && (manager.Paused || manager.ShowOnlineMenu)) { manager.Resume(); return; }
         if (ph == GamePhase.Lobby) { manager.StopSession(); return; }
+        if (ph == GamePhase.Menu && current == MenuPage.Keys) { listenAction = -1; Go(MenuPage.Options); return; }
         if (ph == GamePhase.Menu && current != MenuPage.Title)
         {
             SaveUiPrefs();
