@@ -157,7 +157,7 @@ public partial class TagGameManager : MonoBehaviour
             return;
         }
         string joinCode = ArgValue(args, "-code");
-        if (HasArg(args, "-autocode")) { HostWithCode(); autoStartWhenPeer = true; }
+        if (HasArg(args, "-autocode")) { HostWithCode(); autoStartWhenPeer = !HasArg(args, "-noautostart"); }
         else if (joinCode != null) JoinWithCode(joinCode);
         else if (HasArg(args, "-autolocal") || joueurs != null)
             StartLocal(joueurs != null && int.TryParse(joueurs, out int nj) ? nj : 1);

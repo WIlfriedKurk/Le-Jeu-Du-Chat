@@ -256,7 +256,7 @@ public class NetSession
         {
             for (int i = Peers.Count - 1; i >= 0; i--)
             {
-                if (now - Peers[i].lastHeard > 6f)
+                if (now - Peers[i].lastHeard > 10f)
                 {
                     var p = Peers[i];
                     Peers.RemoveAt(i);
@@ -266,9 +266,11 @@ public class NetSession
         }
         else
         {
-            if (!Connected && now >= nextHello)
+            // Avant la connexion : on se présente ; ensuite : signe de vie chaque seconde (sinon, dans le salon,
+            // le client n'envoie rien tant que la partie n'a pas commencé et l'hôte le croit parti)
+            if (now >= nextHello)
             {
-                nextHello = now + 0.5f;
+                nextHello = now + (Connected ? 1f : 0.5f);
                 var ms = new MemoryStream();
                 var w = new BinaryWriter(ms);
                 w.Write(MsgHello);
@@ -278,7 +280,7 @@ public class NetSession
                 w.Write(LocalSign ?? "");
                 link.Send(null, ms.ToArray());
             }
-            if (now - lastHeard > (Connected ? 6f : 12f))
+            if (now - lastHeard > (Connected ? 10f : 12f))
             {
                 string msg = Connected ? "Connexion perdue avec l'hôte."
                     : UsesRelay ? "Impossible de joindre l'hôte (code incorrect ou partie fermée)."
