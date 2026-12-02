@@ -234,6 +234,12 @@ public class PlayerParkour : MonoBehaviour
                     lastGroundedTime = -10f;
                     grounded = false;
                     if (pad.speed > 0f) hv += pad.dir * pad.speed;
+                    if (pad.carry > 0f)
+                    {
+                        // Vitesse vers l'avant réglée : on arrive sur la plateforme visée, qu'on soit lent ou rapide
+                        float along = Vector3.Dot(hv, pad.dir);
+                        hv = pad.dir * Mathf.Clamp(along, pad.carry * 0.75f, pad.carry) + (hv - pad.dir * along) * 0.3f;
+                    }
                     AddShake(0.6f);
                     Fx.Puff(transform.position, 8);
                     steps.pitch = 1.6f;
@@ -241,7 +247,7 @@ public class PlayerParkour : MonoBehaviour
                 }
                 else
                 {
-                    if (boostSpeed < pad.speed - 1f) { steps.pitch = 1.8f; steps.PlayOneShot(Sfx.Step, 0.6f); }
+                    if (boostSpeed < pad.speed - 1f) { steps.pitch = 1f; steps.PlayOneShot(Sfx.Boost, 0.7f); Fx.Puff(transform.position, 6); }
                     boostSpeed = Mathf.Max(boostSpeed, pad.speed);
                     float along = Vector3.Dot(hv, pad.dir);
                     hv = pad.dir * Mathf.Max(along, pad.speed) + (hv - pad.dir * along) * 0.3f;
@@ -653,10 +659,10 @@ public class PlayerParkour : MonoBehaviour
 
         if (Time.time >= grindFxAt)
         {
-            grindFxAt = Time.time + 0.07f;
-            Fx.Puff(transform.position, 1);
-            steps.pitch = Random.Range(1.7f, 2.1f);
-            steps.PlayOneShot(Sfx.Step, 0.18f);
+            grindFxAt = Time.time + 0.05f;
+            Fx.Sparks(transform.position + Vector3.up * 0.05f, -dir);
+            steps.pitch = Random.Range(0.9f, 1.2f) + grindSpeed * 0.02f;
+            steps.PlayOneShot(Sfx.Grind, 0.3f);
         }
         airPeakY = transform.position.y;
     }

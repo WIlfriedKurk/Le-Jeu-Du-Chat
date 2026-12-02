@@ -29,6 +29,7 @@ public partial class TagGameManager
         r.RaceOffset = Elapsed;
         r.RaceStarted = false; // le chrono repart au premier mouvement
         finishAnnounced.Remove(r);
+        if (Locals.Count > 0 && s == Locals[0]) ghostRecording.Clear();
         s.parkour.Teleport(r.StartPos, r.StartYaw);
         SetBanner(s, "C'est reparti ! Chrono à zéro", Color.white, 1.6f);
     }
@@ -105,7 +106,21 @@ public partial class TagGameManager
             pos = r.StartPos;
             yaw = r.StartYaw;
         }
+
+        // Zone de secours au départ : si le point de réapparition n'a pas de sol sous lui
+        // (départ d'une ancienne carte, position pas encore reçue…), on revient sur la plateforme de départ
+        if (map != null && map.spawns.Count > 0 && !HasGround(pos))
+        {
+            pos = map.spawns[Mathf.Abs(r.netId) % map.spawns.Count];
+            yaw = float.IsNaN(map.spawnYaw) ? 0f : map.spawnYaw;
+            r.StartPos = pos;
+            r.StartYaw = yaw;
+            r.Checkpoint = 0;
+        }
     }
+
+    static bool HasGround(Vector3 p) =>
+        Physics.Raycast(p + Vector3.up * 0.6f, Vector3.down, 3f, ParkourUtil.Mask, QueryTriggerInteraction.Ignore);
 
     /// <summary>Checkpoints, arrivée et chutes des joueurs de ce PC (tous les PC).</summary>
     void UpdateParkourLocal()
@@ -129,12 +144,12 @@ public partial class TagGameManager
             {
                 if (!r.RaceStarted) { r.RaceStarted = true; r.RaceOffset = Elapsed; }
                 r.Checkpoint = reached + 1;
-                AudioSource.PlayClipAtPoint(Sfx.Beep, body, 0.7f);
+                AudioSource.PlayClipAtPoint(Sfx.Chime, body, 0.6f);
                 Fx.Puff(r.transform.position, 6);
                 if (r.Checkpoint >= n)
                 {
                     r.FinishTime = RaceTime(r);
-                    SetBanner(s, $"ARRIVÉE ! {FormatRaceTime(r.FinishTime)}", new Color(1f, 0.82f, 0.2f), 4f);
+                    OnLocalFinish(s, r);
                 }
                 else SetBanner(s, $"Checkpoint {r.Checkpoint} / {n - 1}", new Color(0.25f, 0.9f, 0.75f), 1.6f);
             }
@@ -171,6 +186,87 @@ public partial class TagGameManager
             int place = TagRunner.All.Count(x => x.Finished && x.FinishTime < r.FinishTime) + 1;
             ShowGlobal($"{NameOf(r)} arrive {(place == 1 ? "1er" : place + "e")} en {FormatRaceTime(r.FinishTime)} !", new Color(1f, 0.82f, 0.2f), 3f);
         }
+    }
+
+    // ---------------------------------------------------------------- Records, médailles et fantôme
+
+    readonly List<ParkourRecords.GhostFrame> ghostRecording = new List<ParkourRecords.GhostFrame>();
+    List<ParkourRecords.GhostFrame> ghostPlayback;
+    GameObject ghostObj;
+    int ghostMap = -1;
+    float nextGhostSample;
+
+    /// <summary>Arrivée d'un joueur de ce PC : record, médaille, fantôme.</summary>
+    void OnLocalFinish(LocalSlot s, TagRunner r)
+    {
+        int medal = ParkourRecords.Medal(MapId, r.FinishTime);
+        string medalText = medal >= 0 ? " · MÉDAILLE " + ParkourRecords.MedalName(medal) : "";
+        bool mine = Locals.Count > 0 && s == Locals[0];
+        bool record = false;
+        if (mine)
+        {
+            ghostRecording.Add(new ParkourRecords.GhostFrame { t = r.FinishTime, pos = r.transform.position, yaw = r.transform.eulerAngles.y });
+            record = ParkourRecords.Submit(MapId, r.FinishTime, ghostRecording);
+            if (record) ghostPlayback = new List<ParkourRecords.GhostFrame>(ghostRecording);
+        }
+        Color c = medal >= 0 ? ParkourRecords.MedalColor(medal) : new Color(1f, 0.82f, 0.2f);
+        SetBanner(s, (record ? "NOUVEAU RECORD ! " : "ARRIVÉE ! ") + FormatRaceTime(r.FinishTime) + medalText, c, 5f);
+        AudioSource.PlayClipAtPoint(record ? Sfx.Record : Sfx.Chime, r.transform.position + Vector3.up, 0.9f);
+    }
+
+    /// <summary>Enregistre le passage du joueur 1 et fait avancer le fantôme de son meilleur passage.</summary>
+    void UpdateGhost()
+    {
+        bool active = IsParkour && Phase == GamePhase.Playing && CurrentMap != null && CurrentMap.parkour && Locals.Count > 0 && Locals[0].runner != null;
+        if (!active) { if (ghostObj) ghostObj.SetActive(false); return; }
+        if (ghostMap != MapId)
+        {
+            ghostMap = MapId;
+            ghostPlayback = ParkourRecords.LoadGhost(MapId);
+        }
+        var r = Locals[0].runner;
+
+        if (r.RaceStarted && !r.Finished && Time.time >= nextGhostSample)
+        {
+            nextGhostSample = Time.time + 0.1f;
+            ghostRecording.Add(new ParkourRecords.GhostFrame { t = RaceTime(r), pos = r.transform.position, yaw = r.transform.eulerAngles.y });
+        }
+
+        Vector3 gp = default;
+        float gy = 0f;
+        bool show = r.RaceStarted && ParkourRecords.Sample(ghostPlayback, r.Finished ? -1f : RaceTime(r), out gp, out gy);
+        if (!show) { if (ghostObj) ghostObj.SetActive(false); return; }
+        if (ghostObj == null)
+        {
+            ghostObj = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            ghostObj.name = "Fantôme du record";
+            Destroy(ghostObj.GetComponent<Collider>());
+            ghostObj.transform.localScale = new Vector3(0.9f, 1f, 0.9f);
+            var shader = Shader.Find("UI/Default");
+            var mat = new Material(shader != null ? shader : Shader.Find("Sprites/Default")) { color = new Color(0.55f, 0.85f, 1f, 0.35f) };
+            ghostObj.GetComponent<Renderer>().sharedMaterial = mat;
+            ghostObj.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+        ghostObj.SetActive(true);
+        ghostObj.transform.SetPositionAndRotation(gp + Vector3.up, Quaternion.Euler(0f, gy, 0f));
+    }
+
+    /// <summary>Conseil affiché quand le joueur est dans une zone d'explication (parcours d'entraînement).</summary>
+    public string TipFor(TagRunner r)
+    {
+        var map = CurrentMap;
+        if (map == null || r == null || map.tips.Count == 0) return null;
+        Vector3 p = r.transform.position + Vector3.up;
+        foreach (var t in map.tips) if (t.zone.Contains(p)) return t.text;
+        return null;
+    }
+
+    /// <summary>Bouton « Tutoriel » : parcours d'entraînement, seul.</summary>
+    public void StartTutorial()
+    {
+        Mode = GameMode.Parkour;
+        MapId = MapLibrary.TutorialId;
+        StartLocal(1);
     }
 
     /// <summary>R au clavier, ou bouton Select / Back de la manette : revenir au dernier checkpoint.</summary>
@@ -223,6 +319,8 @@ public partial class TagGameManager
     void ResetParkourRound()
     {
         finishAnnounced.Clear();
+        ghostRecording.Clear();
+        ghostMap = -1; // le fantôme sera rechargé pour la carte en cours
         lastCallDone = false;
     }
 

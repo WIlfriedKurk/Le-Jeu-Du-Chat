@@ -21,6 +21,7 @@ public partial class TagGameManager
         net.PeerSlap += OnPeerSlap;
         net.SnapshotReceived += ApplySnapshot;
         net.Disconnected += OnDisconnected;
+        HookOnline();
     }
 
     void TickNet(float dt)
@@ -61,7 +62,7 @@ public partial class TagGameManager
             r.StartPos = pos;
             r.StartYaw = yaw;
             TeleportRunner(r, pos, yaw);
-            r.SpawnSeq++;
+            r.SpawnSeq = NextSpawnSeq();
         }
     }
 
@@ -195,7 +196,8 @@ public partial class TagGameManager
         var phase = (GamePhase)rd.ReadByte();
         Mode = (GameMode)rd.ReadByte();
         int mapId = rd.ReadByte();
-        if (CurrentMap == null || CurrentMap.id != mapId) LoadMap(mapId);
+        bool mapChanged = CurrentMap == null || CurrentMap.id != mapId;
+        if (mapChanged) LoadMap(mapId);
         TimeLeft = rd.ReadSingle();
         RoundLength = rd.ReadSingle();
         HideNames = rd.ReadBoolean();
@@ -266,15 +268,17 @@ public partial class TagGameManager
 
             if (own)
             {
-                if (spawnSeq != r.SpawnSeq)
+                if (spawnSeq != r.SpawnSeq || mapChanged)
                 {
-                    // Nouvelle manche (ou replacement par l'hôte) : départ et course remis à zéro
+                    // Nouvelle manche, nouvelle carte ou replacement par l'hôte : départ et course remis à zéro
                     r.SpawnSeq = spawnSeq;
                     Locals[0].parkour.Teleport(pos, yaw);
                     r.StartPos = pos;
                     r.StartYaw = yaw;
                     r.Checkpoint = checkpoint;
                     r.FinishTime = finish;
+                    r.RaceStarted = false;
+                    r.RaceOffset = 0f;
                 }
                 if (impSeq != r.LastImpulseSeq)
                 {
@@ -346,6 +350,7 @@ public partial class TagGameManager
 
     void OnDisconnected(string reason)
     {
+        if (HandleDisconnect(reason)) return;
         Log("[Réseau] " + reason);
         StopSession();
         ShowStatus(reason);

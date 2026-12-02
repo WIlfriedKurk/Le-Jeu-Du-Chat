@@ -27,6 +27,9 @@ public class NetSession
     public const int DefaultPort = 7777;
     public const int MaxPeers = 7;
     public const byte MsgHello = 1, MsgWelcome = 2, MsgState = 3, MsgSlap = 4, MsgSnapshot = 5, MsgBye = 6;
+    // Passage de l'hôte : l'hôte demande à un joueur de reprendre la partie, celui-ci renvoie son code,
+    // l'hôte l'envoie à tous les autres puis s'en va
+    public const byte MsgMigrate = 7, MsgNewCode = 8, MsgMoveTo = 9;
     const byte ProtocolVersion = 5;
 
     public class Peer
@@ -61,6 +64,12 @@ public class NetSession
     public event Action<Peer, int, int, Vector3> PeerSlap;
     public event Action<BinaryReader> SnapshotReceived;
     public event Action<string> Disconnected;
+    public event Action<Peer, string> PeerNewCode;
+    public event Action MigrateRequested;
+    public event Action<string, string> MoveTo;
+
+    /// <summary>Vrai si ce client a été connecté au moins une fois (pour savoir s'il faut se reconnecter).</summary>
+    public bool WasConnected { get; private set; }
 
     INetLink link;
     float lastHeard, nextHello, joinStarted;
@@ -356,6 +365,13 @@ public class NetSession
                     PeerLeft?.Invoke(p);
                     break;
                 }
+                case MsgNewCode:
+                {
+                    if (p == null) return;
+                    p.lastHeard = now;
+                    PeerNewCode?.Invoke(p, rd.ReadString());
+                    break;
+                }
             }
         }
         else
@@ -366,6 +382,13 @@ public class NetSession
                 case MsgWelcome:
                     MyId = rd.ReadInt16();
                     Connected = true;
+                    WasConnected = true;
+                    break;
+                case MsgMigrate:
+                    MigrateRequested?.Invoke();
+                    break;
+                case MsgMoveTo:
+                    MoveTo?.Invoke(rd.ReadString(), rd.ReadString());
                     break;
                 case MsgSnapshot:
                     if (Connected) SnapshotReceived?.Invoke(rd);
@@ -417,6 +440,34 @@ public class NetSession
     }
 
     public Peer FindPeer(int id) => Peers.Find(p => p.id == id);
+
+    public void SendMigrate(Peer to)
+    {
+        if (link == null) return;
+        link.Send(to.key, new[] { MsgMigrate });
+    }
+
+    public void SendNewCode(string code)
+    {
+        if (link == null) return;
+        var ms = new MemoryStream();
+        var w = new BinaryWriter(ms);
+        w.Write(MsgNewCode);
+        w.Write(code ?? "");
+        link.Send(null, ms.ToArray());
+    }
+
+    public void SendMoveTo(string code, string newHostName, Peer except)
+    {
+        if (link == null) return;
+        var ms = new MemoryStream();
+        var w = new BinaryWriter(ms);
+        w.Write(MsgMoveTo);
+        w.Write(code ?? "");
+        w.Write(newHostName ?? "");
+        var data = ms.ToArray();
+        foreach (var p in Peers) if (p != except) link.Send(p.key, data);
+    }
 
     // ---------------------------------------------------------------- Outils
 

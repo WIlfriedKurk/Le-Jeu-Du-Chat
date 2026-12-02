@@ -160,7 +160,7 @@ public partial class GameUI
         }
         var ph = manager.Phase;
         if (ph == GamePhase.Playing && (manager.Paused || manager.ShowOnlineMenu)) { manager.Resume(); return; }
-        if (ph == GamePhase.Lobby) { manager.StopSession(); return; }
+        if (ph == GamePhase.Lobby) { manager.LeaveSession(); return; }
         if (ph == GamePhase.Menu && current == MenuPage.Keys) { listenAction = -1; Go(MenuPage.Options); return; }
         if (ph == GamePhase.Menu && current != MenuPage.Title)
         {

@@ -32,7 +32,7 @@ public class BotBrain : MonoBehaviour
     TagRunner chaseTarget, ignored, lastChaseTarget;
     float bestChaseDist = float.MaxValue, noProgress, detourUntil;
     Vector3 detourDir, unstickPos;
-    float unstickCheckAt, padCooldownUntil;
+    float unstickCheckAt, padCooldownUntil, mantleDuration = 0.28f;
     readonly Vector3[] trail = new Vector3[3];
     int trailIdx, trailCount;
     float ignoreUntil, unreachableTime;
@@ -115,7 +115,7 @@ public class BotBrain : MonoBehaviour
         Vector3 wish = desiredDir.sqrMagnitude > 0.01f ? moveDir : Vector3.zero;
 
         if (wish != Vector3.zero && Time.time >= stunUntil &&
-            ParkourUtil.FindLedge(transform.position, wish, cc.radius, 0.5f, 2.5f, out Vector3 ledge))
+            ParkourUtil.FindLedge(transform.position, wish, cc.radius, 0.5f, 5.2f, out Vector3 ledge)) // rebord, ou escalade d'un mur jusqu'à 5 m
         {
             StartMantle(ledge);
             return;
@@ -248,6 +248,26 @@ public class BotBrain : MonoBehaviour
             else unreachableTime = 0f;
 
             Vector3 dir = dist > 0.01f ? to / dist : transform.forward;
+
+            // Cible perchée : aller au tremplin le plus proche s'il y en a un pas trop loin
+            if (height > 2.5f && gm != null && gm.CurrentMap != null)
+            {
+                MapPad bestPad = null;
+                float bestPadDist = 30f;
+                foreach (var pad in gm.CurrentMap.pads)
+                {
+                    if (pad.launch <= 0f) continue;
+                    float pd = Vector3.Distance(new Vector3(pad.zone.center.x, pos.y, pad.zone.center.z), pos);
+                    if (pd < bestPadDist && Mathf.Abs(pad.zone.center.y - pos.y) < 2f) { bestPadDist = pd; bestPad = pad; }
+                }
+                if (bestPad != null)
+                {
+                    Vector3 toPad = bestPad.zone.center - pos;
+                    toPad.y = 0f;
+                    desiredDir = toPad.sqrMagnitude > 0.01f ? toPad.normalized : dir;
+                    return;
+                }
+            }
 
             // Bloqué derrière un mur (labyrinthe…) : détour sur le côté pendant un moment
             if (chaseTarget != lastChaseTarget) { lastChaseTarget = chaseTarget; bestChaseDist = float.MaxValue; noProgress = 0f; }
@@ -392,12 +412,14 @@ public class BotBrain : MonoBehaviour
         mantleFrom = transform.position;
         mantleTo = target;
         mantleT = 0f;
+        // Plus c'est haut, plus l'escalade prend de temps (comme le joueur qui grimpe)
+        mantleDuration = 0.28f + Mathf.Max(0f, target.y - transform.position.y - 2.5f) * 0.16f;
         cc.enabled = false;
     }
 
     void UpdateMantle(float dt)
     {
-        mantleT += dt / 0.28f;
+        mantleT += dt / mantleDuration;
         float t = Mathf.Clamp01(mantleT);
         Vector3 up = new Vector3(mantleFrom.x, mantleTo.y, mantleFrom.z);
         transform.position = t < 0.5f ? Vector3.Lerp(mantleFrom, up, t * 2f) : Vector3.Lerp(up, mantleTo, (t - 0.5f) * 2f);

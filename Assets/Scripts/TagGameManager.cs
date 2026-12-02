@@ -146,7 +146,7 @@ public partial class TagGameManager : MonoBehaviour
         {
             var test = gameObject.AddComponent<ParkourTest>();
             test.manager = this;
-            StartCoroutine(test.Run(map != null && MapLibrary.IsParkour(MapId) ? new[] { MapId } : new[] { 5, 6, 7, 8 }));
+            StartCoroutine(test.Run(map != null && MapLibrary.IsParkour(MapId) ? new[] { MapId } : new[] { 5, 6, 7, 8, 9 }));
             return;
         }
         if (HasArg(args, "-auditmaps"))
@@ -156,6 +156,11 @@ public partial class TagGameManager : MonoBehaviour
             StartCoroutine(audit.Run());
             return;
         }
+        string replay = ArgValue(args, "-testreplay");
+        if (replay != null && float.TryParse(replay, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float rs)) testReplayAt = rs;
+        string tl = ArgValue(args, "-testleave"), td = ArgValue(args, "-testdrop");
+        if (tl != null) testLeaveAt = float.Parse(tl, System.Globalization.CultureInfo.InvariantCulture);
+        if (td != null) testDropAt = float.Parse(td, System.Globalization.CultureInfo.InvariantCulture);
         string joinCode = ArgValue(args, "-code");
         if (HasArg(args, "-autocode")) { HostWithCode(); autoStartWhenPeer = !HasArg(args, "-noautostart"); }
         else if (joinCode != null) JoinWithCode(joinCode);
@@ -170,6 +175,25 @@ public partial class TagGameManager : MonoBehaviour
     }
 
     bool autoStartWhenPeer;
+    float testReplayAt = -1f, testLeaveAt = -1f, testDropAt = -1f;
+
+    /// <summary>Tests en ligne : -testleave N (l'hôte quitte et passe la main), -testdrop N (le client perd la connexion).</summary>
+    void UpdateNetTests()
+    {
+        if (testLeaveAt > 0f && Time.time >= testLeaveAt && Session == SessionType.Host)
+        {
+            testLeaveAt = -1f;
+            Log("[Journal] Test : l'hôte quitte la partie");
+            LeaveSession();
+        }
+        if (testDropAt > 0f && Time.time >= testDropAt && Session == SessionType.Client && net != null && net.Connected)
+        {
+            testDropAt = -1f;
+            Log("[Journal] Test : coupure de connexion");
+            net.Shutdown(false);
+            OnDisconnected("Connexion perdue avec l'hôte.");
+        }
+    }
     float autoStartAt = -1f;
 
     static bool HasArg(string[] args, string name) => System.Array.IndexOf(args, name) >= 0;
@@ -201,6 +225,9 @@ public partial class TagGameManager : MonoBehaviour
 
         if (IsAuthority && Phase == GamePhase.Playing && !Paused) TickRules(dt);
         UpdateParkourLocal();
+        UpdateGhost();
+        UpdateOnline();
+        UpdateNetTests();
         UpdateBombVisuals();
         if (net != null) TickNet(dt);
 
@@ -208,6 +235,16 @@ public partial class TagGameManager : MonoBehaviour
         {
             if (autoStartAt < 0f) autoStartAt = Time.time + 1f;
             else if (Time.time >= autoStartAt) { autoStartWhenPeer = false; BeginOnlineRound(); }
+        }
+
+        // Test : -testreplay N : l'hôte relance sur une autre carte de parcours au bout de N secondes
+        if (testReplayAt > 0f && Time.time >= testReplayAt && Phase == GamePhase.Playing && IsAuthority)
+        {
+            testReplayAt = -1f;
+            NextMode = Mode;
+            NextMap = Mode == GameMode.Parkour ? (MapId == 5 ? 6 : 5) : (MapId + 1) % 5;
+            Log($"[Journal] Test : relance sur la carte {NextMap}");
+            Replay();
         }
 
         if (journal) WriteJournal();
@@ -437,7 +474,7 @@ public partial class TagGameManager : MonoBehaviour
             r.StartPos = pos;
             r.StartYaw = yaw;
             TeleportRunner(r, pos, yaw);
-            r.SpawnSeq++;
+            r.SpawnSeq = NextSpawnSeq(); // toujours une nouvelle valeur, même si le coureur vient d'être recréé
         }
         Phase = GamePhase.Playing;
         ResetParkourRound();
@@ -447,6 +484,15 @@ public partial class TagGameManager : MonoBehaviour
             : Mode == GameMode.Contamination ? "Contamination : survis le plus longtemps !"
             : $"Bombe : refile-la avant {bombFuse:0} secondes !";
         ShowGlobal(intro, Color.white, 2.5f);
+    }
+
+    int spawnSeqCounter;
+
+    /// <summary>Numéro de placement jamais réutilisé : le client sait qu'il doit se replacer (nouvelle manche, nouvelle carte).</summary>
+    int NextSpawnSeq()
+    {
+        spawnSeqCounter = spawnSeqCounter >= 30000 ? 1 : spawnSeqCounter + 1;
+        return spawnSeqCounter;
     }
 
     static void TeleportRunner(TagRunner r, Vector3 pos, float yaw)
@@ -695,6 +741,8 @@ public partial class TagGameManager : MonoBehaviour
 
     public void StopSession()
     {
+        ResetOnlineState();
+        if (pendingHost != null) { pendingHost.Shutdown(); pendingHost = null; }
         if (net != null)
         {
             net.Shutdown();

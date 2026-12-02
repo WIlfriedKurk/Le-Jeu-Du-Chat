@@ -14,7 +14,7 @@ public partial class GameUI
         public LocalSlot slot;
         public SlapHand slap;
         public VisualElement root, crosshair, hitmarker;
-        public Label role, info, banner, freeze, speed;
+        public Label role, info, banner, freeze, speed, tip;
     }
 
     readonly List<View> views = new List<View>();
@@ -123,7 +123,7 @@ public partial class GameUI
         else timerLabel.text = bomb ? (tl < 10f ? $"{tl:0.0}" : $"{t}") : $"{t / 60}:{t % 60:00}";
         timerLabel.EnableInClassList("bomb", bomb);
         timerLabel.EnableInClassList("urgent", manager.Phase == GamePhase.Playing && (bomb ? tl <= 5f : t <= 10));
-        modeLabel.text = manager.Mode == GameMode.Parkour ? $"PARKOUR · FIN DE LA MANCHE DANS {t / 60}:{t % 60:00} · {TagRunner.All.Count(r => r.Finished)} / {TagRunner.All.Count(r => r.isPlayer)} ARRIVÉ(S)"
+        modeLabel.text = manager.Mode == GameMode.Parkour ? $"{ParkourRecords.Summary(manager.MapId).ToUpperInvariant()} · FIN DANS {t / 60}:{t % 60:00} · {TagRunner.All.Count(r => r.Finished)} / {TagRunner.All.Count(r => r.isPlayer)} ARRIVÉ(S)"
             : manager.Mode == GameMode.Classique ? "CHAT CLASSIQUE"
             : manager.Mode == GameMode.Contamination ? $"CONTAMINATION · {manager.Survivors} SURVIVANT(S)"
             : $"BOMBE · {manager.AliveCount} EN VIE";
@@ -189,6 +189,22 @@ public partial class GameUI
             v.root.Add(v.freeze);
             v.speed = L("", "speed");
             v.root.Add(v.speed);
+
+            // Conseil du parcours d'entraînement, en bas au centre
+            v.tip = L("", "strong");
+            v.tip.style.position = Position.Absolute;
+            v.tip.style.bottom = Length.Percent(16);
+            v.tip.style.left = Length.Percent(18);
+            v.tip.style.right = Length.Percent(18);
+            v.tip.style.unityTextAlign = TextAnchor.MiddleCenter;
+            v.tip.style.whiteSpace = WhiteSpace.Normal;
+            v.tip.style.fontSize = split ? 16 : 22;
+            v.tip.style.color = Color.white;
+            v.tip.style.backgroundColor = new Color(0.07f, 0.07f, 0.07f, 0.82f);
+            v.tip.style.paddingTop = v.tip.style.paddingBottom = 12;
+            v.tip.style.paddingLeft = v.tip.style.paddingRight = 20;
+            v.tip.style.borderTopLeftRadius = v.tip.style.borderTopRightRadius = v.tip.style.borderBottomLeftRadius = v.tip.style.borderBottomRightRadius = 14;
+            v.root.Add(v.tip);
 
             IgnorePicking(v.root);
             viewsRoot.Add(v.root);
@@ -261,6 +277,10 @@ public partial class GameUI
         bool frozen = me.IsFrozen && manager.Phase == GamePhase.Playing && !me.Eliminated;
         Show(v.freeze, frozen);
         if (frozen) v.freeze.text = Mathf.CeilToInt(me.FrozenRemaining).ToString();
+
+        string tip = manager.IsParkour ? manager.TipFor(me) : null;
+        Show(v.tip, tip != null);
+        if (tip != null && v.tip.text != tip) v.tip.text = tip;
 
         v.speed.text = v.slot.parkour && !me.Eliminated ? $"{v.slot.parkour.HorizontalSpeed * 3.6f:0} km/h" : "";
 
@@ -394,7 +414,7 @@ public partial class GameUI
             B("Reprendre", () => manager.Resume(), "btn-primary"),
             onlineRestart,
             B("Options", OpenOptionsOverlay),
-            B("Quitter la partie", () => manager.StopSession(), "btn-ghost"));
+            B("Quitter la partie", () => manager.LeaveSession(), "btn-ghost"));
         resultsPage = BuildResults();
         overlayLayer.Add(pausePage);
         overlayLayer.Add(onlineMenuPage);
@@ -454,7 +474,7 @@ public partial class GameUI
         resultsNext.Add(L("R : rejouer · Échap : menu", "muted"));
         cols.Add(resultsNext);
         p.Add(cols);
-        resultsMenu = B("Menu principal", () => manager.StopSession(), "btn-ghost");
+        resultsMenu = B("Menu principal", () => manager.LeaveSession(), "btn-ghost");
         resultsReplay = B("Rejouer", () => manager.Replay(), "btn-primary");
         p.Add(Footer(resultsMenu, resultsReplay));
         return page;
@@ -501,6 +521,8 @@ public partial class GameUI
             if (mode == GameMode.Parkour)
             {
                 if (i == 0 && r.Finished) row.Add(L("VAINQUEUR", "badge win"));
+                int medalRank = ParkourRecords.Medal(manager.MapId, r.FinishTime);
+                if (r.Finished && medalRank >= 0) { var mb = L(ParkourRecords.MedalName(medalRank), "badge"); mb.style.backgroundColor = ParkourRecords.MedalColor(medalRank); mb.style.color = Dark; mb.style.marginLeft = 8; row.Add(mb); }
                 stat = r.Finished ? $"arrivé en {TagGameManager.FormatRaceTime(r.FinishTime)}" : $"checkpoint {r.Checkpoint} / {Mathf.Max(0, manager.CheckpointCount - 1)}";
             }
             else if (mode == GameMode.Classique)

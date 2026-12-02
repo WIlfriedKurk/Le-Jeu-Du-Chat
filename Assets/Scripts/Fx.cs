@@ -94,6 +94,22 @@ public class Fx : MonoBehaviour
         }
     }
 
+    /// <summary>Étincelles du grind : petits éclats chauds qui retombent derrière soi.</summary>
+    public static void Sparks(Vector3 at, Vector3 back)
+    {
+        var fx = Get();
+        for (int i = 0; i < 3; i++)
+        {
+            var p = fx.Spawn(at, fx.warm, true);
+            p.vel = back * Random.Range(2f, 5f) + Random.insideUnitSphere * 1.5f + Vector3.up * Random.Range(1f, 3f);
+            p.size = Random.Range(0.04f, 0.08f);
+            p.maxLife = Random.Range(0.2f, 0.35f);
+            p.life = 0f;
+            p.grow = 0f;
+            p.gravity = true;
+        }
+    }
+
     /// <summary>Éclats blancs quand une claque touche.</summary>
     public static void Pow(Vector3 at)
     {

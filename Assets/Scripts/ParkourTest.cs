@@ -41,6 +41,23 @@ public class ParkourTest : MonoBehaviour
                 new[] { "0,159.5,W0.6", "0,174.5,W0.6", "0,176.8", "0,180,C", "0,181.6", "0,184,C", "0,185.2,J", "0,192" },
             };
         }
+        else if (mapId == 9)
+        {
+            offset = new Vector2(0f, -95f);
+            segs = new[]
+            {
+                new[] { "0,-2", "0,3.85,J", "0,10.3" },
+                new[] { "0,15.85,SJ", "0,24.8" },
+                new[] { "0,27,S", "0,31.5,SC", "0,35.3,J", "0,38.8" },
+                new[] { "0,45.35,J", "0,48.8" },
+                new[] { "0.8,51,S", "0.8,53.85,SJ", "0.8,64.5,S", "-0.8,67.3" },
+                new[] { "-1.1,70,S", "-1.1,73.85,SJ", "-1.1,86,SJ", "0.9,92.5,S", "0,95.3" },
+                new[] { "0,99,S", "0,102.85,SJ", "0,113.3" },
+                new[] { "0,117,S", "0,126", "0,127.3" },
+                new[] { "0,130.3,SJ", "0,155,S", "0,163.3" },
+                new[] { "0,170,S", "0,190", "0,195.5" },
+            };
+        }
         else if (mapId == 8)
         {
             offset = new Vector2(-52f, -49f);
@@ -109,6 +126,7 @@ public class ParkourTest : MonoBehaviour
 
     public IEnumerator Run(int[] maps)
     {
+        ParkourRecords.Disabled = true;
         var savedMode = manager.Mode;
         float savedLength = manager.RoundLength;
         int savedMap = manager.MapId;

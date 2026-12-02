@@ -88,6 +88,7 @@ public partial class GameUI
 
         side.Add(B("Jouer sur ce PC", () => Go(MenuPage.Play), "btn-primary"));
         side.Add(B("Jouer en ligne", () => Go(MenuPage.Online)));
+        side.Add(B("Tutoriel", () => { SaveUiPrefs(); manager.StartTutorial(); }));
         side.Add(B("Personnage", () => Go(MenuPage.Character)));
         side.Add(B("Options", () => Go(MenuPage.Options)));
         side.Add(B("Quitter", () => { SaveUiPrefs(); Application.Quit(); }, "btn-ghost"));
@@ -313,6 +314,13 @@ public partial class GameUI
             c.Add(L(MapLibrary.Tags[i], "card-tag"));
             c.Add(L(MapLibrary.Names[i], "card-title"));
             if (!compact) c.Add(L(MapLibrary.Descriptions[i], "card-text"));
+            Label recordLabel = null;
+            if (MapLibrary.IsParkour(i))
+            {
+                recordLabel = L("", "card-tag");
+                recordLabel.style.marginTop = 6;
+                c.Add(recordLabel);
+            }
             Action pick = () => { if (!editable()) return; if (next) manager.NextMap = id; else manager.SetMap(id); };
             c.RegisterCallback<ClickEvent>(_ => pick());
             c.focusable = true;
@@ -322,6 +330,11 @@ public partial class GameUI
                 bool parkour = (next ? manager.NextMode : manager.Mode) == GameMode.Parkour;
                 Show(c, MapLibrary.IsParkour(id) == parkour); // cartes de parcours en mode Parkour seulement
                 c.EnableInClassList("selected", (next ? manager.NextMap : manager.MapId) == id);
+                if (recordLabel != null)
+                {
+                    string rec = ParkourRecords.Summary(id);
+                    if (recordLabel.text != rec) recordLabel.text = rec;
+                }
                 c.EnableInClassList("locked", !editable());
             });
             cards.Add(c);
@@ -610,7 +623,7 @@ public partial class GameUI
         right.Add(lobbySettings);
 
         lobbyStart = B("Lancer la partie", () => { SaveUiPrefs(); manager.BeginOnlineRound(); }, "btn-primary");
-        p.Add(Footer(B("Quitter le salon", () => manager.StopSession(), "btn-ghost"), B("Options", OpenOptionsOverlay, "btn-ghost"), lobbyStart));
+        p.Add(Footer(B("Quitter le salon", () => manager.LeaveSession(), "btn-ghost"), B("Options", OpenOptionsOverlay, "btn-ghost"), lobbyStart));
         return page;
     }
 
@@ -721,6 +734,7 @@ public partial class GameUI
         p.Add(L("AFFICHAGE ET SON", "h2"));
         p.Add(SliderRow("Champ de vision", 60f, 110f, () => PlayerParkour.FovSetting, v => PlayerParkour.FovSetting = v, v => $"{v:0}°"));
         p.Add(SliderRow("Volume", 0f, 1f, () => AudioListener.volume, v => AudioListener.volume = v, v => $"{v * 100f:0} %"));
+        p.Add(SliderRow("Musique", 0f, 1f, () => Music.Volume, v => Music.Volume = v, v => $"{v * 100f:0} %"));
         p.Add(Seg("Qualité", Enumerable.Range(0, QualitySettings.names.Length), QualityName,
             () => QualitySettings.GetQualityLevel(), i => QualitySettings.SetQualityLevel(i, true), () => true));
         p.Add(Seg("Fenêtre", new[] { true, false }, b => b ? "Plein écran" : "Fenêtré",

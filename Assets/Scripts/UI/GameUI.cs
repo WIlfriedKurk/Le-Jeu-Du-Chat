@@ -125,7 +125,7 @@ public partial class GameUI : MonoBehaviour
         manager.StopSession();
 
         // Les deux parcours, et les options ouvertes en pleine partie
-        for (int m = 5; m <= 8; m++)
+        for (int m = 5; m <= 9; m++)
         {
             manager.SetMode(GameMode.Parkour);
             manager.SetMap(m);
@@ -201,7 +201,7 @@ public partial class GameUI : MonoBehaviour
             else CloseOptions();
             return;
         }
-        if (phase == GamePhase.Over) { manager.StopSession(); return; }
+        if (phase == GamePhase.Over) { manager.LeaveSession(); return; }
         if (phase == GamePhase.Menu || phase == GamePhase.Lobby) NavBack(); // même chose que B à la manette
     }
 
@@ -335,6 +335,8 @@ public partial class GameUI : MonoBehaviour
         int q = PlayerPrefs.GetInt("qualite", -1);
         if (q >= 0 && q < QualitySettings.names.Length) QualitySettings.SetQualityLevel(q, true);
         helpVisible = PlayerPrefs.GetInt("aide", 1) == 1;
+        Music.Volume = PlayerPrefs.GetFloat("musique", 0.3f);
+        Music.Ensure();
     }
 
     void SaveUiPrefs()
@@ -343,6 +345,7 @@ public partial class GameUI : MonoBehaviour
         PlayerPrefs.SetFloat("fov", PlayerParkour.FovSetting);
         PlayerPrefs.SetInt("qualite", QualitySettings.GetQualityLevel());
         PlayerPrefs.SetInt("aide", helpVisible ? 1 : 0);
+        PlayerPrefs.SetFloat("musique", Music.Volume);
         manager.SavePrefs();
     }
 }

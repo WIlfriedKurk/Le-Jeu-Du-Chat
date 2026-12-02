@@ -24,6 +24,9 @@ public class MapInfo
     // Mécaniques posées sur la carte : barres de grind et plaques (accélération ou saut)
     public readonly List<MapRail> rails = new List<MapRail>();
     public readonly List<MapPad> pads = new List<MapPad>();
+
+    /// <summary>Zones d'explication (parcours d'entraînement) : le texte s'affiche quand on y entre.</summary>
+    public readonly List<(Bounds zone, string text)> tips = new List<(Bounds zone, string text)>();
 }
 
 /// <summary>Barre de grind : on saute dessus et on glisse le long (comme au skate).</summary>
@@ -38,6 +41,8 @@ public class MapPad
     public Bounds zone;
     public Vector3 dir;
     public float speed, launch;
+    /// <summary>Tremplin de parcours : vitesse vers l'avant ramenée entre 75 % et 100 % de cette valeur (0 = libre).</summary>
+    public float carry;
 }
 
 /// <summary>
@@ -47,7 +52,7 @@ public class MapPad
 /// </summary>
 public static partial class MapLibrary
 {
-    public static readonly string[] Names = { "Arène", "Toits de la ville", "Labyrinthe", "Chantier", "Gare de triage", "Parcours : l'Usine", "Parcours : le Ciel", "Parcours : les Rails", "Parcours : le Port" };
+    public static readonly string[] Names = { "Arène", "Toits de la ville", "Labyrinthe", "Chantier", "Gare de triage", "Parcours : l'Usine", "Parcours : le Ciel", "Parcours : les Rails", "Parcours : le Port", "Entraînement" };
 
     public static readonly string[] Descriptions =
     {
@@ -60,9 +65,13 @@ public static partial class MapLibrary
         "Parcours difficile en hauteur : cheminée à sauts muraux, virages sur les murs et piliers.",
         "Parcours de vitesse : plaques d'accélération, tremplins et barres de grind au-dessus du vide.",
         "Parcours qui mélange tout : grind, escalade, cheminée, tremplin, virages et une piste de glace qui glisse.",
+        "Le tutoriel : chaque mouvement expliqué pas à pas, du saut au grind.",
     };
 
-    public static readonly string[] Tags = { "OUVERTE", "TOITS · PLANCHES", "COULOIRS · MURS", "HAUTEUR · PENTES", "WAGONS · QUAIS", "PARKOUR · FACILE", "PARKOUR · DIFFICILE", "PARKOUR · VITESSE", "PARKOUR · GLACE" };
+    public static readonly string[] Tags = { "OUVERTE", "TOITS · PLANCHES", "COULOIRS · MURS", "HAUTEUR · PENTES", "WAGONS · QUAIS", "PARKOUR · FACILE", "PARKOUR · DIFFICILE", "PARKOUR · VITESSE", "PARKOUR · GLACE", "TUTORIEL" };
+
+    /// <summary>Carte du parcours d'entraînement (bouton Tutoriel).</summary>
+    public const int TutorialId = 9;
 
     /// <summary>Cartes de parcours (mode Parkour) ; les autres sont des cartes de chat.</summary>
     public static bool IsParkour(int id) => id >= 5;
@@ -83,6 +92,7 @@ public static partial class MapLibrary
             case 6: CourseSky(b); break;
             case 7: CourseRails(b); break;
             case 8: CoursePort(b); break;
+            case 9: CourseTutorial(b); break;
             default: Arena(b); break;
         }
         b.Finish();
