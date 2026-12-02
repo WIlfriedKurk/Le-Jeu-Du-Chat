@@ -91,8 +91,72 @@ public partial class GameUI
         side.Add(B("Personnage", () => Go(MenuPage.Character)));
         side.Add(B("Options", () => Go(MenuPage.Options)));
         side.Add(B("Quitter", () => { SaveUiPrefs(); Application.Quit(); }, "btn-ghost"));
-        side.Add(L("Version 0.6", "version"));
+        side.Add(UpdateBanner());
+        side.Add(L("Version " + UpdateChecker.CurrentVersion, "version"));
         return page;
+    }
+
+    // ---------------------------------------------------------------- Mise à jour
+
+    /// <summary>Bandeau « nouvelle version disponible » de l'écran titre.</summary>
+    VisualElement UpdateBanner()
+    {
+        var box = V();
+        box.style.marginTop = 18;
+        box.style.paddingTop = 14;
+        box.style.paddingBottom = 14;
+        box.style.paddingLeft = 18;
+        box.style.paddingRight = 18;
+        box.style.backgroundColor = Dark;
+        box.style.borderTopLeftRadius = box.style.borderTopRightRadius = box.style.borderBottomLeftRadius = box.style.borderBottomRightRadius = 16;
+        var title = L("", "strong");
+        title.style.color = Color.white;
+        title.style.whiteSpace = WhiteSpace.Normal;
+        box.Add(title);
+        var row = V("row");
+        row.style.marginTop = 10;
+        var get = B("Télécharger", () => UpdateChecker.Instance?.OpenDownload(), "btn-small");
+        get.style.marginRight = 10;
+        row.Add(get);
+        row.Add(B("Nouveautés", () => UpdateChecker.Instance?.OpenPage(), "btn-small"));
+        var later = B("Plus tard", () => { if (UpdateChecker.Instance) UpdateChecker.Instance.Dismissed = true; }, "btn-small btn-ghost");
+        later.style.marginLeft = 10;
+        row.Add(later);
+        box.Add(row);
+        menuRefreshers.Add(() =>
+        {
+            var u = UpdateChecker.Instance;
+            bool show = u != null && u.Status == UpdateChecker.State.Available && !u.Dismissed;
+            Show(box, show);
+            if (show) title.text = $"Nouvelle version {u.LatestVersion} disponible (tu as la {u.LocalVersion})";
+        });
+        return box;
+    }
+
+    /// <summary>Ligne des options : vérifier à la demande.</summary>
+    VisualElement UpdateRow()
+    {
+        var row = V("setting");
+        row.Add(L("Mise à jour", "setting-label"));
+        var status = L("", "muted");
+        status.style.flexGrow = 1;
+        row.Add(status);
+        var check = B("Vérifier", () => { var u = UpdateChecker.Instance; if (u) { u.Dismissed = false; u.Check(); } }, "btn-small");
+        row.Add(check);
+        var get = B("Télécharger", () => UpdateChecker.Instance?.OpenDownload(), "btn-small btn-primary");
+        get.style.marginLeft = 10;
+        row.Add(get);
+        menuRefreshers.Add(() =>
+        {
+            var u = UpdateChecker.Instance;
+            var st = u != null ? u.Status : UpdateChecker.State.Idle;
+            status.text = st == UpdateChecker.State.Checking ? "Vérification…"
+                : st == UpdateChecker.State.Available ? $"Version {u.LatestVersion} disponible (tu as la {u.LocalVersion})"
+                : st == UpdateChecker.State.UpToDate ? $"Tu as la dernière version ({u.LocalVersion})"
+                : st == UpdateChecker.State.Failed ? "Impossible de vérifier (pas de connexion ?)" : $"Version {UpdateChecker.CurrentVersion}";
+            Show(get, st == UpdateChecker.State.Available);
+        });
+        return row;
     }
 
     // ---------------------------------------------------------------- Blocs de réglages réutilisables
@@ -643,6 +707,7 @@ public partial class GameUI
             () => Screen.fullScreen, b => Screen.fullScreen = b, () => true));
         p.Add(Seg("Aide en jeu", new[] { true, false }, b => b ? "Affichée" : "Cachée",
             () => helpVisible, b => helpVisible = b, () => true));
+        p.Add(UpdateRow());
 
         p.Add(Footer(B("Retour", CloseOptions, "btn-primary")));
         return page;

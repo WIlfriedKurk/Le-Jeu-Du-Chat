@@ -26,6 +26,7 @@ public partial class GameUI : MonoBehaviour
     void Start()
     {
         doc = GetComponent<UIDocument>();
+        if (UpdateChecker.Instance == null) gameObject.AddComponent<UpdateChecker>();
         if (manager == null) manager = TagGameManager.Instance;
         LoadUiPrefs();
 
