@@ -115,7 +115,7 @@ public partial class GameUI
         box.Add(title);
         var row = V("row");
         row.style.marginTop = 10;
-        var get = B("Télécharger", () => UpdateChecker.Instance?.OpenDownload(), "btn-small");
+        var get = B("Télécharger", UpdateAction, "btn-small");
         get.style.marginRight = 10;
         row.Add(get);
         row.Add(B("Nouveautés", () => UpdateChecker.Instance?.OpenPage(), "btn-small"));
@@ -129,8 +129,27 @@ public partial class GameUI
             bool show = u != null && u.Status == UpdateChecker.State.Available && !u.Dismissed;
             Show(box, show);
             if (show) title.text = $"Nouvelle version {u.LatestVersion} disponible (tu as la {u.LocalVersion})";
+            if (show) RefreshUpdateButton(get, u);
         });
         return box;
+    }
+
+    /// <summary>Télécharger (en arrière-plan, on peut jouer pendant ce temps), puis installer et redémarrer.</summary>
+    static void UpdateAction()
+    {
+        var u = UpdateChecker.Instance;
+        if (u == null) return;
+        if (u.DownloadStatus == UpdateChecker.Download.Ready) u.InstallAndRestart();
+        else u.StartDownload();
+    }
+
+    static void RefreshUpdateButton(Button b, UpdateChecker u)
+    {
+        string text = u.DownloadStatus == UpdateChecker.Download.Running ? $"Téléchargement… {u.DownloadProgress * 100f:0} %"
+            : u.DownloadStatus == UpdateChecker.Download.Ready ? "Installer et redémarrer"
+            : u.DownloadStatus == UpdateChecker.Download.Failed ? "Réessayer" : "Télécharger";
+        if (b.text != text) b.text = text;
+        b.SetEnabled(u.DownloadStatus != UpdateChecker.Download.Running);
     }
 
     /// <summary>Ligne des options : vérifier à la demande.</summary>
@@ -143,7 +162,7 @@ public partial class GameUI
         row.Add(status);
         var check = B("Vérifier", () => { var u = UpdateChecker.Instance; if (u) { u.Dismissed = false; u.Check(); } }, "btn-small");
         row.Add(check);
-        var get = B("Télécharger", () => UpdateChecker.Instance?.OpenDownload(), "btn-small btn-primary");
+        var get = B("Télécharger", UpdateAction, "btn-small btn-primary");
         get.style.marginLeft = 10;
         row.Add(get);
         menuRefreshers.Add(() =>
@@ -155,6 +174,7 @@ public partial class GameUI
                 : st == UpdateChecker.State.UpToDate ? $"Tu as la dernière version ({u.LocalVersion})"
                 : st == UpdateChecker.State.Failed ? "Impossible de vérifier (pas de connexion ?)" : $"Version {UpdateChecker.CurrentVersion}";
             Show(get, st == UpdateChecker.State.Available);
+            if (u != null && st == UpdateChecker.State.Available) RefreshUpdateButton(get, u);
         });
         return row;
     }

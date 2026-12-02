@@ -41,6 +41,21 @@ public class ParkourTest : MonoBehaviour
                 new[] { "0,159.5,W0.6", "0,174.5,W0.6", "0,176.8", "0,180,C", "0,181.6", "0,184,C", "0,185.2,J", "0,192" },
             };
         }
+        else if (mapId == 8)
+        {
+            offset = new Vector2(-52f, -49f);
+            segs = new[]
+            {
+                new[] { "0,-2", "0,3.85,SJ", "0,12.5" },
+                new[] { "0,14,S", "0,18.2,SC", "0,19.3,SJ", "0,39,S", "0,45.5" },
+                new[] { "9,46,S", "11.3,46,J", "16.5,46" },
+                new[] { "19,44.6,S", "19.9,44.6,SJ", "34,44.6,SJ", "44,47,S", "47.5,46" },
+                new[] { "50,46,S", "62,46", "63.5,46" },
+                new[] { "66.5,46,SJ", "91,46,S", "100,46,S", "101.5,46" },
+                new[] { "103.5,50,S", "103.5,56,S", "103.5,69.5,S", "103.5,71.85,SJ", "103.5,86.5" },
+                new[] { "103.5,88.5", "103.5,91.5,C", "103.5,99.3,J", "103.5,104.5" },
+            };
+        }
         else if (mapId == 7)
         {
             offset = new Vector2(0f, -84f);
@@ -65,7 +80,7 @@ public class ParkourTest : MonoBehaviour
                 new[] { "0.85,85.3,J", "0.85,91.3,J", "0.85,99", "5.6,102" },
                 new[] { "8.6,102,S", "24.6,102,SCJ", "35,102,S", "37.4,102" },
                 new[] { "40,105.3,S", "43.8,105.3,SJ", "50,105.3,SJ", "58,99,S", "63.5,95.5" },
-                new[] { "69.7,95,J", "75.9,95,J", "82.5,93.5,J", "89,95,J", "95.6,93.5,J", "101,94", "103.4,94.5" },
+                new[] { "69.7,95,J", "75.25,95", "76.9,94.6,J", "81.75,93.5", "83.4,93.9,J", "88.25,95", "89.9,94.6,J", "94.75,93.5", "96.3,93.5,J", "101,94", "103.4,94.5" },
                 new[] { "105,93.5,S", "107.2,93.5,SJ", "120,93.5,SJ", "128,95.5,SJ", "134,93.5,S", "137,94.5,S", "141.5,94.5" },
             };
         }
@@ -111,10 +126,23 @@ public class ParkourTest : MonoBehaviour
             var runner = slot.runner;
             var segs = Script(mapId, out Vector2 off);
             Log($"===== {MapLibrary.Names[mapId]} : {manager.CheckpointCount} zones, {segs.Length} sections =====");
-            yield return new WaitForSeconds(0.5f);
+            yield return new WaitForSeconds(2f);
+            Log($"Chrono après 2 s sans bouger : {manager.RaceTime(runner):0.00} s (démarré : {runner.RaceStarted})");
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-testskip") >= 0)
+            {
+                // Arrivée directe, sans passer par les checkpoints
+                var fin = manager.CurrentMap.checkpoints[manager.CheckpointCount - 1];
+                slot.parkour.Teleport(new Vector3(fin.center.x, fin.min.y + 0.05f, fin.center.z), 0f);
+                yield return new WaitForSeconds(0.5f);
+                Log($"RACCOURCI : arrivé {runner.Finished}, checkpoint {runner.Checkpoint}/{manager.CheckpointCount}, temps {TagGameManager.FormatRaceTime(runner.FinishTime)}");
+                manager.StopSession();
+                yield return new WaitForSeconds(0.5f);
+                continue;
+            }
 
             int seg = 0, step = 0, attempts = 0, fails = 0;
-            bool skipped = false;
+            bool skipped = false, restartDone = false;
+            bool testRestart = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-testrestart") >= 0;
             float nextTrail = 0f;
             var trail = new List<string>();
             float jumpHeldUntil = 0f, segStart = Time.time;
@@ -129,13 +157,24 @@ public class ParkourTest : MonoBehaviour
                 if (!teleported && Time.time >= nextTrail)
                 {
                     nextTrail = Time.time + 0.15f;
-                    trail.Add($"({pos.x - off.x:0.0},{pos.y:0.0},{pos.z - off.y:0.0}){(slot.parkour.Crouched ? "c" : "")}{(slot.parkour.IsWallRunning ? "w" : "")}{(slot.parkour.IsGrinding ? "g" : "")}");
+                    trail.Add($"({pos.x - off.x:0.0},{pos.y:0.0},{pos.z - off.y:0.0}){(slot.parkour.Crouched ? "c" : "")}{(slot.parkour.IsWallRunning ? "w" : "")}{(slot.parkour.IsGrinding ? "g" : "")}{(slot.parkour.OnIce ? "i" : "")}");
                     if (trail.Count > 10) trail.RemoveAt(0);
                 }
                 last = pos;
 
                 if (runner.Checkpoint != seg)
                 {
+                    if (testRestart && runner.Checkpoint == 1 && !restartDone)
+                    {
+                        // Test du bouton Recommencer : départ, checkpoint 0, chrono à zéro
+                        restartDone = true;
+                        float before = manager.RaceTime(runner);
+                        manager.RestartRace(slot);
+                        yield return null;
+                        Log($"RECOMMENCER : chrono {before:0.0} s -> {manager.RaceTime(runner):0.0} s, checkpoint {runner.Checkpoint}, distance au départ {Vector3.Distance(runner.transform.position, runner.StartPos):0.0} m");
+                        seg = 0; step = 0; attempts = 0; segStart = Time.time; last = runner.transform.position;
+                        continue;
+                    }
                     if (runner.Checkpoint > seg && !skipped) Log($"Checkpoint {runner.Checkpoint} atteint en {Time.time - segStart:0.0} s (section {seg + 1}, essai {attempts + 1})");
                     seg = runner.Checkpoint;
                     skipped = false;
@@ -217,7 +256,8 @@ public class ParkourTest : MonoBehaviour
                 ? $"ARRIVÉE en {TagGameManager.FormatRaceTime(runner.FinishTime)} ({fails} section(s) sautée(s))"
                 : $"PAS D'ARRIVÉE (checkpoint {runner.Checkpoint}, {fails} section(s) sautée(s))");
             manager.StopSession();
-            yield return new WaitForSeconds(0.5f);
+            yield return new WaitForSeconds(2f);
+            Log($"Chrono après 2 s sans bouger : {manager.RaceTime(runner):0.00} s (démarré : {runner.RaceStarted})");
         }
         manager.SetMode(savedMode);
         manager.SetMap(savedMap);

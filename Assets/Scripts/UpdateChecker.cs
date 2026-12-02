@@ -10,7 +10,7 @@ using UnityEngine.Networking;
 public class UpdateChecker : MonoBehaviour
 {
     /// <summary>Version de ce jeu (à augmenter à chaque release).</summary>
-    public const string CurrentVersion = "0.6.1";
+    public const string CurrentVersion = "0.6.2";
 
     const string LatestUrl = "https://api.github.com/repos/WIlfriedKurk/Le-Jeu-Du-Chat/releases/latest";
 
@@ -36,6 +36,9 @@ public class UpdateChecker : MonoBehaviour
         var args = Environment.GetCommandLineArgs();
         int i = Array.IndexOf(args, "-fakeversion");
         if (i >= 0 && i + 1 < args.Length) localVersion = args[i + 1];
+        // Test : -autoupdate télécharge et installe tout seul ; -norestart n'ouvre pas le jeu ensuite
+        autoInstall = Array.IndexOf(args, "-autoupdate") >= 0;
+        noRestart = Array.IndexOf(args, "-norestart") >= 0;
     }
 
     void Start()
@@ -79,6 +82,7 @@ public class UpdateChecker : MonoBehaviour
 
             Status = IsNewer(LatestVersion, localVersion) ? State.Available : State.UpToDate;
             Debug.Log($"[Mise à jour] Version locale {localVersion}, dernière {LatestVersion} : {(Status == State.Available ? "mise à jour disponible" : "à jour")}");
+            if (autoInstall && Status == State.Available) StartDownload();
         }
     }
 
@@ -97,5 +101,92 @@ public class UpdateChecker : MonoBehaviour
     }
 
     public void OpenDownload() => Application.OpenURL(string.IsNullOrEmpty(DownloadUrl) ? PageUrl : DownloadUrl);
+
+    // ---------------------------------------------------------------- Téléchargement et installation dans le jeu
+
+    public enum Download { None, Running, Ready, Failed }
+    public Download DownloadStatus { get; private set; } = Download.None;
+    public float DownloadProgress { get; private set; }
+    public string DownloadError { get; private set; } = "";
+    string zipPath;
+
+    /// <summary>Vrai si le jeu peut se mettre à jour lui-même (jeu compilé Windows, zip disponible).</summary>
+    public bool CanSelfUpdate =>
+        !Application.isEditor && Application.platform == RuntimePlatform.WindowsPlayer &&
+        !string.IsNullOrEmpty(DownloadUrl) && DownloadUrl.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Télécharge la nouvelle version en arrière-plan (on peut continuer à jouer pendant ce temps).</summary>
+    public void StartDownload()
+    {
+        if (!CanSelfUpdate) { OpenDownload(); return; }
+        if (DownloadStatus == Download.Running || DownloadStatus == Download.Ready) return;
+        StartCoroutine(DownloadRoutine());
+    }
+
+    IEnumerator DownloadRoutine()
+    {
+        DownloadStatus = Download.Running;
+        DownloadProgress = 0f;
+        string dir = System.IO.Path.Combine(Application.temporaryCachePath, "MiseAJour");
+        System.IO.Directory.CreateDirectory(dir);
+        zipPath = System.IO.Path.Combine(dir, $"JeuDuChat-{LatestVersion}.zip");
+        using (var req = new UnityWebRequest(DownloadUrl, UnityWebRequest.kHttpVerbGET))
+        {
+            req.downloadHandler = new DownloadHandlerFile(zipPath) { removeFileOnAbort = true };
+            req.SetRequestHeader("User-Agent", "JeuDuChat");
+            var op = req.SendWebRequest();
+            while (!op.isDone)
+            {
+                DownloadProgress = req.downloadProgress;
+                yield return null;
+            }
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                DownloadStatus = Download.Failed;
+                DownloadError = req.error;
+                Debug.Log("[Mise à jour] Téléchargement raté : " + req.error);
+                yield break;
+            }
+        }
+        DownloadProgress = 1f;
+        DownloadStatus = Download.Ready;
+        Debug.Log($"[Mise à jour] Version {LatestVersion} téléchargée : {zipPath}");
+        TagGameManager.Instance?.ShowStatus($"Version {LatestVersion} téléchargée : installe-la depuis l'écran titre ou les options.");
+        if (autoInstall) InstallAndRestart();
+    }
+
+    bool autoInstall, noRestart;
+
+    /// <summary>
+    /// Ferme le jeu, remplace ses fichiers par ceux de la nouvelle version, puis le relance.
+    /// Un petit script attend que le jeu soit fermé (on ne peut pas remplacer un programme en marche).
+    /// </summary>
+    public void InstallAndRestart()
+    {
+        if (DownloadStatus != Download.Ready || string.IsNullOrEmpty(zipPath)) return;
+        string gameDir = System.IO.Path.GetDirectoryName(Application.dataPath);
+        string exe = System.IO.Path.Combine(gameDir, System.IO.Path.GetFileNameWithoutExtension(Application.dataPath).Replace("_Data", "") + ".exe");
+        string script = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(zipPath), "installer.bat");
+        string log = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(zipPath), "installation.log");
+        int pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+        string Ps(string s) => s.Replace("'", "''");
+        string bat =
+            "@echo off\r\n" +
+            ":attente\r\n" +
+            $"tasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto attente)\r\n" +
+            $"powershell -NoProfile -ExecutionPolicy Bypass -Command \"try {{ Expand-Archive -LiteralPath '{Ps(zipPath)}' -DestinationPath '{Ps(gameDir)}' -Force; 'ok' }} catch {{ 'erreur : ' + $_ }}\" > \"{log}\" 2>&1\r\n" +
+            (noRestart ? "" : $"start \"\" \"{exe}\"\r\n");
+        System.IO.File.WriteAllText(script, bat, new System.Text.UTF8Encoding(false));
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c \"{script}\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+        };
+        System.Diagnostics.Process.Start(psi);
+        Debug.Log("[Mise à jour] Installation lancée, le jeu va redémarrer");
+        TagGameManager.Instance?.StopSession();
+        Application.Quit();
+    }
     public void OpenPage() => Application.OpenURL(PageUrl);
 }

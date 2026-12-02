@@ -125,7 +125,7 @@ public partial class GameUI : MonoBehaviour
         manager.StopSession();
 
         // Les deux parcours, et les options ouvertes en pleine partie
-        for (int m = 5; m <= 7; m++)
+        for (int m = 5; m <= 8; m++)
         {
             manager.SetMode(GameMode.Parkour);
             manager.SetMap(m);

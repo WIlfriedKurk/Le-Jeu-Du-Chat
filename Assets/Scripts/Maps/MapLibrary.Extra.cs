@@ -34,9 +34,10 @@ public static partial class MapLibrary
             bool spanX = Mathf.Abs(Mathf.Sin(yaw * Mathf.Deg2Rad)) < 0.5f; // on avance en Z : le portique s'étend en X
             Vector3 side = spanX ? Vector3.right : Vector3.forward;
             const float h = 3.6f;
+            // Portique sans collision : on le traverse sans s'y cogner
             foreach (float s in new[] { -1f, 1f })
-                Box(g + side * (width / 2f + 0.2f) * s + Vector3.up * (h / 2f), new Vector3(0.35f, h, 0.35f), mat, "Borne", false);
-            Box(g + Vector3.up * (h + 0.2f), spanX ? new Vector3(width + 0.75f, 0.4f, 0.35f) : new Vector3(0.35f, 0.4f, width + 0.75f), mat, finish ? "Arrivée" : "Checkpoint", false);
+                Object.Destroy(Box(g + side * (width / 2f + 0.2f) * s + Vector3.up * (h / 2f), new Vector3(0.35f, h, 0.35f), mat, "Borne", false).GetComponent<Collider>());
+            Object.Destroy(Box(g + Vector3.up * (h + 0.2f), spanX ? new Vector3(width + 0.75f, 0.4f, 0.35f) : new Vector3(0.35f, 0.4f, width + 0.75f), mat, finish ? "Arrivée" : "Checkpoint", false).GetComponent<Collider>());
 
             info.checkpoints.Add(new Bounds(g + Vector3.up * 3.5f, spanX ? new Vector3(width + 0.4f, 7.4f, 2.4f) : new Vector3(2.4f, 7.4f, width + 0.4f))); // haut : compte aussi en plein saut
             Vector3 fwd = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
@@ -244,10 +245,10 @@ public static partial class MapLibrary
         b.Checkpoint(At(62f, 10.5f, 95.5f), 90f, 14.6f);
 
         // 6. Piliers en zigzag
-        P(73.5f, 76.5f, 93.5f, 96.5f, 10.5f, MapMat.Plat, "Pilier");
-        P(80f, 83f, 92f, 95f, 11.5f, MapMat.Plat, "Pilier");
-        P(86.5f, 89.5f, 93.5f, 96.5f, 10.5f, MapMat.Plat, "Pilier");
-        P(93f, 96f, 92f, 95f, 9.5f, MapMat.Plat, "Pilier");
+        P(73.5f, 77f, 93.25f, 96.75f, 10.5f, MapMat.Plat, "Pilier");
+        P(80f, 83.5f, 91.75f, 95.25f, 11.5f, MapMat.Plat, "Pilier");
+        P(86.5f, 90f, 93.25f, 96.75f, 10.5f, MapMat.Plat, "Pilier");
+        P(93f, 96.5f, 91.75f, 95.25f, 9.5f, MapMat.Plat, "Pilier");
         P(99.5f, 107.5f, 88f, 100f, 9.5f, MapMat.Concrete);
         b.Checkpoint(At(102.5f, 9.5f, 94.5f), 90f, 11.6f);
 

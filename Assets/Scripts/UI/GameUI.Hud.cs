@@ -55,7 +55,7 @@ public partial class GameUI
         hudLayer.Add(helpPanel);
 
         hintWrap = V("hint-wrap");
-        hintLabel = L("Clique dans le jeu pour capturer la souris", "hint");
+        hintLabel = L("Reviens sur la fenêtre du jeu pour reprendre la souris", "hint");
         hintWrap.Add(hintLabel);
         hudLayer.Add(hintWrap);
 
@@ -74,7 +74,7 @@ public partial class GameUI
                 break;
             case GameMode.Parkour:
                 title = "PARKOUR";
-                rule = "Passe les checkpoints jusqu'à l'arrivée, le plus vite possible. Tombé ? Tu repars du dernier checkpoint (R ou Select pour y revenir).";
+                rule = "Passe les checkpoints jusqu'à l'arrivée, le plus vite possible. R ou Select : revenir au checkpoint · Retour arrière ou Y : recommencer, chrono à zéro.";
                 break;
             case GameMode.Bombe:
                 title = "BOMBE";
@@ -112,10 +112,18 @@ public partial class GameUI
         bool bomb = manager.Mode == GameMode.Bombe;
         float tl = manager.TimeLeft;
         int t = Mathf.CeilToInt(tl);
-        timerLabel.text = bomb ? (tl < 10f ? $"{tl:0.0}" : $"{t}") : $"{t / 60}:{t % 60:00}";
+        bool parkour = manager.IsParkour;
+        var me0 = manager.Locals.Count > 0 ? manager.Locals[0].runner : null;
+        if (parkour && me0 != null)
+        {
+            // Parkour : le grand chrono est celui de TA course (remis à zéro par Recommencer)
+            float run = me0.Finished ? me0.FinishTime : manager.RaceTime(me0);
+            timerLabel.text = TagGameManager.FormatRaceTime(run);
+        }
+        else timerLabel.text = bomb ? (tl < 10f ? $"{tl:0.0}" : $"{t}") : $"{t / 60}:{t % 60:00}";
         timerLabel.EnableInClassList("bomb", bomb);
         timerLabel.EnableInClassList("urgent", manager.Phase == GamePhase.Playing && (bomb ? tl <= 5f : t <= 10));
-        modeLabel.text = manager.Mode == GameMode.Parkour ? $"PARKOUR · {TagRunner.All.Count(r => r.Finished)} / {TagRunner.All.Count(r => r.isPlayer)} ARRIVÉ(S)"
+        modeLabel.text = manager.Mode == GameMode.Parkour ? $"PARKOUR · FIN DE LA MANCHE DANS {t / 60}:{t % 60:00} · {TagRunner.All.Count(r => r.Finished)} / {TagRunner.All.Count(r => r.isPlayer)} ARRIVÉ(S)"
             : manager.Mode == GameMode.Classique ? "CHAT CLASSIQUE"
             : manager.Mode == GameMode.Contamination ? $"CONTAMINATION · {manager.Survivors} SURVIVANT(S)"
             : $"BOMBE · {manager.AliveCount} EN VIE";
@@ -211,7 +219,8 @@ public partial class GameUI
             int n = manager.CheckpointCount;
             role = me.Finished ? "ARRIVÉ !" : $"CHECKPOINT {me.Checkpoint} / {Mathf.Max(0, n - 1)}";
             info = me.Finished ? $"Ton temps : {TagGameManager.FormatRaceTime(me.FinishTime)}"
-                : $"{(me.Checkpoint >= n - 1 ? "Arrivée" : "Prochain checkpoint")} à {manager.DistanceToNext(me):0} m · {TagGameManager.FormatRaceTime(manager.Elapsed)} · R / Select : revenir";
+                : !me.RaceStarted ? "Bouge pour lancer le chrono · R : checkpoint · Retour arrière / Y : recommencer"
+                : $"{(me.Checkpoint >= n - 1 ? "Arrivée" : "Prochain checkpoint")} à {manager.DistanceToNext(me):0} m · {TagGameManager.FormatRaceTime(manager.RaceTime(me))} · R : checkpoint · Retour arrière / Y : recommencer";
         }
         else if (it)
         {
@@ -367,18 +376,23 @@ public partial class GameUI
     // ---------------------------------------------------------------- Pause, menu en ligne, résultats
 
     VisualElement pausePage, onlineMenuPage, resultsPage, resultsList, resultsNext;
+    Button pauseRestart, onlineRestart;
     Label resultsHeadline, resultsWait;
     Button resultsReplay, resultsMenu;
     float nextResults;
 
     void BuildOverlays()
     {
+        pauseRestart = B("Recommencer le parcours", () => manager.RestartLocalRaces());
+        onlineRestart = B("Recommencer le parcours", () => manager.RestartLocalRaces());
         pausePage = SmallMenu("Pause",
             B("Reprendre", () => manager.Resume(), "btn-primary"),
+            pauseRestart,
             B("Options", OpenOptionsOverlay),
             B("Menu principal", () => manager.StopSession(), "btn-ghost"));
         onlineMenuPage = SmallMenu("Menu",
             B("Reprendre", () => manager.Resume(), "btn-primary"),
+            onlineRestart,
             B("Options", OpenOptionsOverlay),
             B("Quitter la partie", () => manager.StopSession(), "btn-ghost"));
         resultsPage = BuildResults();
@@ -452,6 +466,8 @@ public partial class GameUI
         Show(pausePage, ph == GamePhase.Playing && manager.Paused && !optionsOverlay);
         Show(onlineMenuPage, ph == GamePhase.Playing && manager.ShowOnlineMenu && !optionsOverlay);
         Show(resultsPage, ph == GamePhase.Over && !optionsOverlay);
+        Show(pauseRestart, manager.IsParkour);
+        Show(onlineRestart, manager.IsParkour);
         if (ph == GamePhase.Over) foreach (var r in menuRefreshers) r(); // cartes de la manche suivante
         if (ph == GamePhase.Over && Time.time >= nextResults)
         {

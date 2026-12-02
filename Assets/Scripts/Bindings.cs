@@ -138,7 +138,7 @@ public static class Bindings
     }
 
     /// <summary>Touches qu'on ne peut pas attribuer (réservées aux menus).</summary>
-    public static bool IsReserved(KeyCode k) => k == KeyCode.Escape || k == KeyCode.H || k == KeyCode.R;
+    public static bool IsReserved(KeyCode k) => k == KeyCode.Escape || k == KeyCode.H || k == KeyCode.R || k == KeyCode.Backspace;
 
     static KeyCode[] candidates;
 

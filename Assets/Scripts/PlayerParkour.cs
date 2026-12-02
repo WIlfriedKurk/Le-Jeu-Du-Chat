@@ -89,6 +89,7 @@ public class PlayerParkour : MonoBehaviour
     int grindDir;
     MapRail lastRail;
     public bool IsGrinding => grinding;
+    public bool OnIce { get; private set; }
 
     public float HorizontalSpeed => new Vector3(velocity.x, 0f, velocity.z).magnitude;
     public bool IsWallRunning => wallRunning;
@@ -187,6 +188,9 @@ public class PlayerParkour : MonoBehaviour
         }
 
         bool grounded = cc.isGrounded;
+        // Glace : on n'accroche presque plus, l'élan est gardé
+        bool onIce = grounded && Physics.Raycast(transform.position + Vector3.up * 0.3f, Vector3.down, out RaycastHit iceHit, 0.7f, ParkourUtil.Mask, QueryTriggerInteraction.Ignore) && iceHit.collider.name == "Glace";
+        OnIce = onIce;
         if (grounded)
         {
             lastGroundedTime = Time.time;
@@ -323,7 +327,7 @@ public class PlayerParkour : MonoBehaviour
         }
         else if (sliding)
         {
-            hv = Vector3.MoveTowards(hv, Vector3.zero, slideFriction * dt);
+            hv = Vector3.MoveTowards(hv, Vector3.zero, slideFriction * (onIce ? 0.15f : 1f) * dt);
             // On peut diriger un peu sa glissade
             if (wish.sqrMagnitude > 0.01f && hv.sqrMagnitude > 0.01f) hv = Vector3.RotateTowards(hv, wish.normalized * hv.magnitude, 1.4f * dt, 0f);
             hv += wish * 3f * dt;
@@ -342,7 +346,7 @@ public class PlayerParkour : MonoBehaviour
         }
         else if (grounded)
         {
-            float accel = Time.time < stunUntil ? groundAccel * 0.15f : groundAccel;
+            float accel = (Time.time < stunUntil ? groundAccel * 0.15f : groundAccel) * (onIce ? 0.08f : 1f);
             hv = Vector3.MoveTowards(hv, wish * targetSpeed, accel * dt);
         }
         else
@@ -398,9 +402,22 @@ public class PlayerParkour : MonoBehaviour
         if ((flags & CollisionFlags.Above) != 0 && velocity.y > 0f) velocity.y = 0f;
         if (!wallRunning)
         {
+            // La vitesse réelle (après collisions) ne sert qu'à ralentir : quand le moteur physique nous
+            // décolle d'un mur, ce petit déplacement divisé par une image très courte ferait une vitesse énorme
             Vector3 real = cc.velocity;
-            velocity.x = real.x;
-            velocity.z = real.z;
+            Vector2 realFlat = new Vector2(real.x, real.z), wanted = new Vector2(velocity.x, velocity.z);
+            if (realFlat.magnitude > wanted.magnitude + 0.5f) realFlat = realFlat.normalized * wanted.magnitude;
+            velocity.x = realFlat.x;
+            velocity.z = realFlat.y;
+        }
+        // Garde-fou : jamais plus de 40 m/s à l'horizontale (évite d'être éjecté de la carte par un bug de collision)
+        Vector2 flatV = new Vector2(velocity.x, velocity.z);
+        if (flatV.magnitude > 40f)
+        {
+            Debug.LogWarning($"[Vitesse] {flatV.magnitude:0} m/s ramenés à 40 (au sol {grounded}, glissade {sliding})");
+            flatV = flatV.normalized * 40f;
+            velocity.x = flatV.x;
+            velocity.z = flatV.y;
         }
 
         if (transform.position.y < -25f) Teleport(spawnPoint, spawnYaw);

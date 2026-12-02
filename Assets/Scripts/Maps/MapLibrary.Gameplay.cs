@@ -212,4 +212,59 @@ public static partial class MapLibrary
         P(-3f, 3f, 168f, 178f, 10f, MapMat.Tall, "Tour d'arrivée");
         b.Checkpoint(At(0f, 10f, 173f), 0f, 6f, true);
     }
+
+    // ================================================================ 9. Parcours : le Port (tout mélangé, avec de la glace)
+
+    static void CoursePort(Builder b)
+    {
+        const float half = 62f;
+        const float ox = -52f, oz = -49f;
+        b.Floor(half, MapMat.Void);
+        b.info.parkour = true;
+        b.info.killY = 4f;
+        void P(float x0, float x1, float z0, float z1, float top, MapMat m, string name = "Plateforme") => b.Solid(x0 + ox, x1 + ox, z0 + oz, z1 + oz, top, m, name);
+        Vector3 At(float x, float y, float z) => new Vector3(x + ox, y, z + oz);
+
+        // 1. Départ, saut, accélération et glissade sous un linteau, puis grind au-dessus du vide
+        P(-6f, 6f, -10f, 4f, 10f, MapMat.Concrete, "Départ");
+        b.StartGrid(ox, -5f + oz, 10f, 0f);
+        P(-3f, 3f, 9f, 22f, 9f, MapMat.Plat);
+        b.Checkpoint(At(0f, 9f, 11.5f), 0f, 6f);
+        b.BoostPad(At(0f, 9f, 14.5f), 0f, 20f);
+        b.Box(At(0f, (10.4f + 12.5f) / 2f, 17f), new Vector3(6.4f, 2.1f, 0.8f), MapMat.Accent, "Trou à glisser", false);
+        b.Rail(At(0f, 10f, 20.5f), At(0f, 10f, 40f), false);
+
+        // 2. Premier virage (vers la droite) et mur à escalader
+        P(-3f, 12f, 42f, 50f, 9f, MapMat.Concrete);
+        b.Checkpoint(At(0f, 9f, 45f), 0f, 6f);
+        P(12f, 20f, 42f, 50f, 13.5f, MapMat.Tall, "Mur à escalader");
+        b.Checkpoint(At(16f, 13.5f, 46f), 90f, 7.6f);
+
+        // 3. Cheminée : course murale et saut mural d'un mur à l'autre
+        b.MinMax(At(18f, 0f, 43.4f), At(46f, 20f, 44f), MapMat.Wall, "Mur de course", true);
+        b.MinMax(At(18f, 0f, 47.6f), At(46f, 20f, 48.2f), MapMat.Wall, "Mur de course", true);
+        P(46f, 56f, 41f, 51f, 12f, MapMat.Concrete);
+        b.Checkpoint(At(47f, 12f, 46f), 90f, 9.6f);
+
+        // 4. Tremplin vers une plateforme 6 m plus haut, puis longue barre en descente
+        b.JumpPad(At(50f, 12f, 46f), 6.5f);
+        P(60f, 70f, 41f, 51f, 18f, MapMat.Tall, "Plateforme haute");
+        b.Checkpoint(At(63f, 18f, 46f), 90f, 9.6f);
+        b.Rail(At(68.5f, 18.9f, 46f), At(92f, 12.4f, 46f), false);
+        P(98f, 110f, 40f, 52f, 10.5f, MapMat.Concrete);
+        b.Checkpoint(At(101f, 10.5f, 46f), 90f, 11.6f);
+
+        // 5. Second virage (vers la gauche) sur une piste de glace : slalom, accélération, saut de 12 m
+        P(98f, 110f, 52f, 72f, 10.5f, MapMat.Ice, "Glace");
+        P(100f, 102f, 57f, 59f, 12f, MapMat.Low, "Bloc de glace");
+        P(105f, 107f, 63f, 65f, 12f, MapMat.Low, "Bloc de glace");
+        b.BoostPad(At(104f, 10.5f, 69.5f), 0f, 20f);
+        P(98f, 110f, 84f, 100f, 10f, MapMat.Plat);
+        b.Checkpoint(At(103.5f, 10f, 86f), 0f, 12f);
+
+        // 6. Barre à glisser et tour d'arrivée à escalader
+        b.SlideBar(At(98f, 0f, 90f), At(110f, 0f, 90f), 10f, MapMat.Accent);
+        P(98f, 110f, 100f, 108f, 14.5f, MapMat.Tall, "Tour d'arrivée");
+        b.Checkpoint(At(103.5f, 14.5f, 104f), 0f, 12f, true);
+    }
 }

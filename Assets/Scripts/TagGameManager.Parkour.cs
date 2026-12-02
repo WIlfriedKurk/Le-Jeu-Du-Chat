@@ -16,6 +16,30 @@ public partial class TagGameManager
     /// <summary>Temps écoulé depuis le départ de la course.</summary>
     public float Elapsed => Mathf.Max(0f, RoundLength - TimeLeft);
 
+    /// <summary>Chrono personnel du coureur (remis à zéro quand il recommence le parcours).</summary>
+    public float RaceTime(TagRunner r) => r.RaceStarted ? Mathf.Max(0f, Elapsed - r.RaceOffset) : 0f;
+
+    /// <summary>Recommencer le parcours depuis le départ, chrono à zéro (joueur de ce PC).</summary>
+    public void RestartRace(LocalSlot s)
+    {
+        if (!IsParkour || Phase != GamePhase.Playing || s == null || s.runner == null || s.parkour == null) return;
+        var r = s.runner;
+        r.Checkpoint = 0;
+        r.FinishTime = -1f;
+        r.RaceOffset = Elapsed;
+        r.RaceStarted = false; // le chrono repart au premier mouvement
+        finishAnnounced.Remove(r);
+        s.parkour.Teleport(r.StartPos, r.StartYaw);
+        SetBanner(s, "C'est reparti ! Chrono à zéro", Color.white, 1.6f);
+    }
+
+    /// <summary>Bouton du menu : tous les joueurs de ce PC recommencent.</summary>
+    public void RestartLocalRaces()
+    {
+        foreach (var s in Locals) RestartRace(s);
+        Resume();
+    }
+
     readonly HashSet<TagRunner> finishAnnounced = new HashSet<TagRunner>();
     bool lastCallDone;
 
@@ -95,17 +119,39 @@ public partial class TagGameManager
             if (r == null || s.parkour == null) continue;
             Vector3 body = r.transform.position + Vector3.up * 0.9f;
 
-            if (!r.Finished && r.Checkpoint < n && map.checkpoints[r.Checkpoint].Contains(body))
+            // N'importe quelle zone plus loin que la dernière franchie compte (raccourcis permis) ;
+            // l'arrivée suffit pour finir, même sans être passé par tous les checkpoints
+            int reached = -1;
+            if (!r.Finished)
+                for (int k = n - 1; k >= r.Checkpoint; k--)
+                    if (map.checkpoints[k].Contains(body)) { reached = k; break; }
+            if (reached >= 0)
             {
-                r.Checkpoint++;
+                if (!r.RaceStarted) { r.RaceStarted = true; r.RaceOffset = Elapsed; }
+                r.Checkpoint = reached + 1;
                 AudioSource.PlayClipAtPoint(Sfx.Beep, body, 0.7f);
                 Fx.Puff(r.transform.position, 6);
                 if (r.Checkpoint >= n)
                 {
-                    r.FinishTime = Elapsed;
+                    r.FinishTime = RaceTime(r);
                     SetBanner(s, $"ARRIVÉE ! {FormatRaceTime(r.FinishTime)}", new Color(1f, 0.82f, 0.2f), 4f);
                 }
                 else SetBanner(s, $"Checkpoint {r.Checkpoint} / {n - 1}", new Color(0.25f, 0.9f, 0.75f), 1.6f);
+            }
+
+            if (CanPlay && RestartPressed(s)) { RestartRace(s); continue; }
+
+            // Le chrono démarre quand le joueur bouge (avancer, sauter, s'éloigner du départ)
+            if (!r.RaceStarted && !r.Finished && CanPlay)
+            {
+                bool moved = s.input != null && (s.input.Move.sqrMagnitude > 0.04f || s.input.JumpDown || s.input.CrouchDown);
+                Vector3 off = r.transform.position - r.StartPos;
+                off.y = 0f;
+                if (moved || off.sqrMagnitude > 0.25f)
+                {
+                    r.RaceStarted = true;
+                    r.RaceOffset = Elapsed;
+                }
             }
 
             bool fell = r.transform.position.y < map.killY;
@@ -139,6 +185,20 @@ public partial class TagGameManager
             return false;
         }
         return s.index > 0 && Input.GetKeyDown(PadButton(s.index, 6));
+    }
+
+    /// <summary>Retour arrière au clavier, ou Y à la manette : recommencer le parcours.</summary>
+    bool RestartPressed(LocalSlot s)
+    {
+        if (s.input == null) return false;
+        if (s.input.UsesMouse && Input.GetKeyDown(KeyCode.Backspace)) return true;
+        if (Locals.Count == 1)
+        {
+            for (int pad = 1; pad <= 4; pad++)
+                if (Input.GetKeyDown(PadButton(pad, 3))) return true;
+            return false;
+        }
+        return s.index > 0 && Input.GetKeyDown(PadButton(s.index, 3));
     }
 
     static KeyCode PadButton(int pad, int button) => (KeyCode)((int)KeyCode.Joystick1Button0 + (pad - 1) * 20 + button);

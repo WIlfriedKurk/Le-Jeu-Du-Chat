@@ -47,7 +47,7 @@ public class MapPad
 /// </summary>
 public static partial class MapLibrary
 {
-    public static readonly string[] Names = { "Arène", "Toits de la ville", "Labyrinthe", "Chantier", "Gare de triage", "Parcours : l'Usine", "Parcours : le Ciel", "Parcours : les Rails" };
+    public static readonly string[] Names = { "Arène", "Toits de la ville", "Labyrinthe", "Chantier", "Gare de triage", "Parcours : l'Usine", "Parcours : le Ciel", "Parcours : les Rails", "Parcours : le Port" };
 
     public static readonly string[] Descriptions =
     {
@@ -59,9 +59,10 @@ public static partial class MapLibrary
         "Parcours facile : sauts, glissades, escalade, course sur les murs et une grande pente.",
         "Parcours difficile en hauteur : cheminée à sauts muraux, virages sur les murs et piliers.",
         "Parcours de vitesse : plaques d'accélération, tremplins et barres de grind au-dessus du vide.",
+        "Parcours qui mélange tout : grind, escalade, cheminée, tremplin, virages et une piste de glace qui glisse.",
     };
 
-    public static readonly string[] Tags = { "OUVERTE", "TOITS · PLANCHES", "COULOIRS · MURS", "HAUTEUR · PENTES", "WAGONS · QUAIS", "PARKOUR · FACILE", "PARKOUR · DIFFICILE", "PARKOUR · VITESSE" };
+    public static readonly string[] Tags = { "OUVERTE", "TOITS · PLANCHES", "COULOIRS · MURS", "HAUTEUR · PENTES", "WAGONS · QUAIS", "PARKOUR · FACILE", "PARKOUR · DIFFICILE", "PARKOUR · VITESSE", "PARKOUR · GLACE" };
 
     /// <summary>Cartes de parcours (mode Parkour) ; les autres sont des cartes de chat.</summary>
     public static bool IsParkour(int id) => id >= 5;
@@ -81,6 +82,7 @@ public static partial class MapLibrary
             case 5: CourseFactory(b); break;
             case 6: CourseSky(b); break;
             case 7: CourseRails(b); break;
+            case 8: CoursePort(b); break;
             default: Arena(b); break;
         }
         b.Finish();

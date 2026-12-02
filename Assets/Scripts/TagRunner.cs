@@ -65,6 +65,10 @@ public class TagRunner : MonoBehaviour
     [HideInInspector] public Vector3 StartPos;
     [HideInInspector] public float StartYaw;
     public bool Finished => FinishTime >= 0f;
+    /// <summary>Moment (temps de manche) où ce coureur a pris son départ : recommencer remet son chrono à zéro.</summary>
+    [HideInInspector] public float RaceOffset;
+    /// <summary>Le chrono du parcours ne part qu'au premier mouvement du coureur.</summary>
+    [HideInInspector] public bool RaceStarted;
 
     float frozenUntil;
     Vector3 pendingImpulse;
@@ -103,6 +107,8 @@ public class TagRunner : MonoBehaviour
         EliminatedOrder = 0;
         Checkpoint = 0;
         FinishTime = -1f;
+        RaceOffset = 0f;
+        RaceStarted = false;
         SetEliminated(false);
     }
 

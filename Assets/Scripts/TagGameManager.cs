@@ -146,7 +146,7 @@ public partial class TagGameManager : MonoBehaviour
         {
             var test = gameObject.AddComponent<ParkourTest>();
             test.manager = this;
-            StartCoroutine(test.Run(map != null && MapLibrary.IsParkour(MapId) ? new[] { MapId } : new[] { 5, 6, 7 }));
+            StartCoroutine(test.Run(map != null && MapLibrary.IsParkour(MapId) ? new[] { MapId } : new[] { 5, 6, 7, 8 }));
             return;
         }
         if (HasArg(args, "-auditmaps"))
@@ -273,14 +273,12 @@ public partial class TagGameManager : MonoBehaviour
             mouseNeedsClick = true;
             return;
         }
-        if (Cursor.lockState != CursorLockMode.Locked)
+        // La souris est capturée tout de suite (plus besoin de cliquer), dès que la fenêtre du jeu est active
+        if (Cursor.lockState != CursorLockMode.Locked && Application.isFocused)
         {
-            if (!mouseNeedsClick || Input.GetMouseButtonDown(0))
-            {
-                Cursor.lockState = CursorLockMode.Locked;
-                Cursor.visible = false;
-                mouseNeedsClick = false;
-            }
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+            mouseNeedsClick = false;
         }
     }
 
