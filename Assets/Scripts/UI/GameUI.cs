@@ -72,16 +72,40 @@ public partial class GameUI : MonoBehaviour
         Go(MenuPage.Online); yield return wait; Snap("3_en_ligne"); yield return wait;
         Go(MenuPage.Options); yield return wait; Snap("4_options"); yield return wait;
         Go(MenuPage.Keys); yield return wait; Snap("4a_touches"); yield return wait;
-        Go(MenuPage.Leaderboards); yield return new WaitForSeconds(5f); Snap("4f_classements"); yield return wait;
+        Go(MenuPage.Leaderboards); yield return new WaitForSeconds(5f); Snap("4f_classements"); yield return wait; OpenRecordKey(); yield return wait; Snap("4g_cle"); yield return wait;
         Go(MenuPage.Character); yield return new WaitForSeconds(2f); Snap("4b_personnage"); yield return wait;
+        {
+            // Quelques personnages remodelés, onglet par onglet
+            var keepLook = manager.PlayerLook;
+            var looks = new[]
+            {
+                new CharacterLook { color = 1, shape = 1, earStyle = 2, hat = 3, mouth = 1, accessory = 1, pattern = 1, handColor = 3, eyes = 1 },
+                new CharacterLook { color = 5, shape = 2, earStyle = 1, hat = 2, mouth = 2, accessory = 2, pattern = 2, handColor = 1, eyes = 0 },
+                new CharacterLook { color = 3, shape = 3, earStyle = 3, hat = 5, mouth = 3, accessory = 3, pattern = 3, handColor = 5, eyes = 3 },
+                new CharacterLook { color = 10, shape = 0, earStyle = 5, hat = 7, mouth = 1, accessory = 0, pattern = 2, handColor = 4, eyes = 5 },
+                new CharacterLook { color = 7, shape = 0, earStyle = 4, hat = 4, mouth = 2, accessory = 0, pattern = 3, handColor = 4, eyes = 2 },
+                new CharacterLook { color = 11, shape = 1, earStyle = 0, hat = 6, mouth = 3, accessory = 1, pattern = 0, handColor = 3, eyes = 4 },
+                new CharacterLook { color = 0, shape = 2, earStyle = 1, hat = 1, mouth = 1, accessory = 3, pattern = 1, handColor = 0, eyes = 1 },
+            };
+            for (int i = 0; i < looks.Length; i++)
+            {
+                characterTab = i % 4;
+                manager.PlayerLook = looks[i];
+                yield return new WaitForSeconds(1.2f);
+                Snap($"4c_perso_{i}");
+            }
+            characterTab = 0;
+            manager.PlayerLook = keepLook;
+            yield return wait;
+        }
         var savedLook = manager.PlayerLook;
         string savedSign = manager.PlayerSign;
         manager.PlayerSign = "Attrape-moi";
-        manager.PlayerLook = new CharacterLook { color = 4, eyes = 1, eyeColor = 1, ears = true, hand = 1, handColor = 0, sign = true };
+        manager.PlayerLook = new CharacterLook { color = 4, eyes = 1, eyeColor = 1, earStyle = 1, hand = 1, handColor = 0, sign = true, hat = 3, shape = 1 };
         yield return new WaitForSeconds(1.5f); Snap("4c_personnage_grands_yeux"); yield return wait;
-        manager.PlayerLook = new CharacterLook { color = 3, eyes = 3, eyeColor = 4, ears = false, hand = 2, handColor = 3, sign = true };
+        manager.PlayerLook = new CharacterLook { color = 3, eyes = 3, eyeColor = 4, earStyle = 0, hand = 2, handColor = 3, sign = true };
         yield return new WaitForSeconds(2.6f); Snap("4d_personnage_boxe"); yield return wait;
-        manager.PlayerLook = new CharacterLook { color = 10, eyes = 5, eyeColor = 2, ears = true, hand = 3, handColor = 4 };
+        manager.PlayerLook = new CharacterLook { color = 10, eyes = 5, eyeColor = 2, earStyle = 3, hand = 3, handColor = 4, hat = 6, shape = 3, pattern = 2 };
         yield return new WaitForSeconds(1.2f); Snap("4e_personnage_doigts"); yield return wait;
         manager.PlayerLook = savedLook;
         manager.PlayerSign = savedSign;
@@ -103,7 +127,8 @@ public partial class GameUI : MonoBehaviour
         var demo = new[] { ("Alice", 2), ("Bob", 5), ("Zoé", 8), ("Max", 3), ("Lina", 6), ("Tom", 10), ("Nour", 1) };
         for (int d = 0; d < demo.Length; d++)
         {
-            var lk = new CharacterLook { color = demo[d].Item2, eyes = d % 6, eyeColor = d % 5, ears = d % 2 == 0, hand = d % 4, handColor = (d + 2) % 5, sign = d % 3 == 0 };
+            var lk = CharacterLook.RandomFor(demo[d].Item2, new System.Random(d * 7 + 3));
+            lk.shape = d % 4; lk.hat = (d + 1) % 8; lk.earStyle = d % 6; lk.pattern = d % 4; lk.accessory = (d + 1) % 4; lk.mouth = 1 + d % 3;
             lobbyDemo.Add((demo[d].Item1, lk.Pack()));
             yield return new WaitForSeconds(0.35f);
             if (d == 2) { yield return new WaitForSeconds(1.5f); Snap("5a_salon_4_joueurs"); }
@@ -131,7 +156,7 @@ public partial class GameUI : MonoBehaviour
         manager.RoundLength = 12f;
         manager.StartLocal(2);
         yield return new WaitForSeconds(6f); Snap("8_ecran_partage");
-        yield return new WaitForSeconds(9f); Snap("9_resultats");
+        yield return new WaitForSeconds(9f); Snap("9_resultats"); manager.SetNextMode(GameMode.Parkour); manager.NextMap = 8; yield return new WaitForSeconds(4f); Snap("9b_resultats_classement");
         yield return wait;
         manager.StopSession();
 

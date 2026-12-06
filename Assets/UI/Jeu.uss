@@ -1348,3 +1348,35 @@
     -unity-font-style: bold;
     color: rgb(17, 17, 17);
 }
+/* Clé de transfert des records */
+.jeu-root .record-key {
+    font-size: 30px;
+    -unity-font-style: bold;
+    letter-spacing: 3px;
+    padding: 14px 18px;
+    background-color: rgb(17, 17, 17);
+    color: rgb(255, 255, 255);
+    border-radius: 6px;
+    -unity-text-align: middle-center;
+}
+
+.record-key-field .unity-text-field__input,
+.record-key-field .unity-base-text-field__input {
+    font-size: 22px;
+    letter-spacing: 2px;
+}
+
+.record-key-toggle {
+    font-size: 18px;
+}
+
+.jeu-root .record-key-result {
+    margin-top: 14px;
+    font-size: 19px;
+    -unity-font-style: bold;
+    color: rgb(30, 130, 60);
+}
+
+.jeu-root .record-key-result.bad {
+    color: rgb(200, 40, 40);
+}

@@ -109,6 +109,9 @@ public partial class GameUI
             manager.SetMap(lbSelected);
             Go(MenuPage.Play);
         }, "btn-small btn-primary"));
+        var keyBtn = B("Clé de transfert", OpenRecordKey, "btn-small");
+        keyBtn.style.marginLeft = 12;
+        actions.Add(keyBtn);
         right.Add(actions);
 
         p.Add(Footer(B("Retour", () => Go(MenuPage.Title), "btn-primary")));

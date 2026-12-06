@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 /// Personnage : corps allongé et arrondi, yeux, oreilles en option, main flottante personnalisable
 /// (gant, patte de chat, gant de boxe, main à doigts), panneau à texte et bombe (mode Bombe).
 /// </summary>
-public class RunnerFactory : MonoBehaviour
+public partial class RunnerFactory : MonoBehaviour
 {
     public Material bodyBase, eyeMat, markerMat, skinMat, sleeveMat;
 
@@ -174,30 +174,32 @@ public class RunnerFactory : MonoBehaviour
         vis.SetParent(root.transform, false);
         vis.gameObject.layer = layer;
 
-        var body = Part(PrimitiveType.Capsule, "Fève", vis, new Vector3(0f, 1f, 0f), new Vector3(0.86f, 1f, 0.86f), bodyMat, layer);
-        tint.Add(body.GetComponent<Renderer>());
-
+        int shape = look.Shape;
+        float height = BodyHeight(shape);
+        float maxR = BodyMaxRadius(shape);
+        BuildBody(vis, look, bodyMat, layer, tint);
         var eyePivots = BuildEyes(vis, look, bodyMat, layer, tint);
+        BuildHead(vis, look, bodyMat, layer, tint);
 
-        if (look.ears)
-        {
-            tint.Add(Part(PrimitiveType.Cube, "Oreille G", vis, new Vector3(-0.21f, 1.9f, 0f), new Vector3(0.22f, 0.22f, 0.09f), bodyMat, layer, new Vector3(0f, 0f, 45f)).GetComponent<Renderer>());
-            tint.Add(Part(PrimitiveType.Cube, "Oreille D", vis, new Vector3(0.21f, 1.9f, 0f), new Vector3(0.22f, 0.22f, 0.09f), bodyMat, layer, new Vector3(0f, 0f, 45f)).GetComponent<Renderer>());
-        }
-
-        // Main flottante
+        // Main flottante, écartée selon la largeur du corps
+        float spread = Mathf.Max(1f, (maxR + 0.19f) / RunnerVisual.HandRest.x);
         var hand = new GameObject("Main").transform;
         hand.SetParent(root.transform, false);
-        hand.localPosition = RunnerVisual.HandRest;
+        hand.localPosition = new Vector3(RunnerVisual.HandRest.x * spread, RunnerVisual.HandRest.y, RunnerVisual.HandRest.z);
         hand.gameObject.layer = layer;
         BuildHand(hand, look, 1f, bodyMat, layer, ShadowCastingMode.On, tint, true);
 
         // Panneau à texte, planté dans le dos
         GameObject signGo = null;
-        if (look.sign && sign.Length > 0) signGo = BuildSign(root.transform, sign, layer);
+        if (look.sign && sign.Length > 0)
+        {
+            signGo = BuildSign(root.transform, sign, layer);
+            signGo.transform.localPosition = new Vector3(0f, height - 2f, -(maxR * Flat - 0.43f)); // suit la taille et le dos du corps
+        }
+        float top = height + HatExtra(look.HatIndex);
 
         // Marqueur au-dessus du chat (modes classique et contamination)
-        var mk = Part(PrimitiveType.Cube, "Marqueur", root.transform, new Vector3(0f, 2.7f, 0f), Vector3.one * 0.35f, markerMat, layer,
+        var mk = Part(PrimitiveType.Cube, "Marqueur", root.transform, new Vector3(0f, top + 0.7f, 0f), Vector3.one * 0.35f, markerMat, layer,
             new Vector3(45f, 0f, 45f), ShadowCastingMode.Off);
         mk.SetActive(false);
         marker = mk;
@@ -205,7 +207,7 @@ public class RunnerFactory : MonoBehaviour
         // Bombe (mode Bombe)
         var bomb = new GameObject("Bombe");
         bomb.transform.SetParent(root.transform, false);
-        bomb.transform.localPosition = new Vector3(0f, 2.75f, 0f);
+        bomb.transform.localPosition = new Vector3(0f, top + 0.75f, 0f);
         bomb.layer = layer;
         Part(PrimitiveType.Sphere, "Boule", bomb.transform, Vector3.zero, Vector3.one * 0.55f, Colored(new Color(0.08f, 0.08f, 0.09f)), layer, null, ShadowCastingMode.Off);
         Part(PrimitiveType.Cylinder, "Mèche", bomb.transform, new Vector3(0f, 0.32f, 0f), new Vector3(0.08f, 0.1f, 0.08f), Colored(new Color(0.75f, 0.65f, 0.45f)), layer, null, ShadowCastingMode.Off);
@@ -216,6 +218,7 @@ public class RunnerFactory : MonoBehaviour
         var visual = root.AddComponent<RunnerVisual>();
         visual.body = vis;
         visual.hand = hand;
+        visual.handSpread = spread;
         visual.eyes = eyePivots;
         visual.sign = signGo;
         visual.bomb = bomb;
@@ -229,6 +232,8 @@ public class RunnerFactory : MonoBehaviour
         var pupil = Colored(look.PupilColor);
         var pivots = new List<Transform>();
         int style = look.EyeStyle;
+        int shape = look.Shape;
+        float ey = EyeHeight(shape);
 
         Transform Pivot(string name, Vector3 pos)
         {
@@ -250,20 +255,20 @@ public class RunnerFactory : MonoBehaviour
 
         if (style == 5)
         {
-            Eye(Pivot("Oeil", new Vector3(0f, 1.52f, 0.35f)), 0.36f, 0.18f, true);
+            Eye(Pivot("Oeil", FacePoint(shape, 0f, ey - 0.03f, 0.06f)), 0.36f, 0.18f, true);
             return pivots.ToArray();
         }
 
         for (int side = -1; side <= 1; side += 2)
         {
-            var p = Pivot(side < 0 ? "Oeil G" : "Oeil D", new Vector3(0.15f * side, 1.55f, 0.36f));
+            var p = Pivot(side < 0 ? "Oeil G" : "Oeil D", FacePoint(shape, 0.15f * side, ey, 0.045f));
             switch (style)
             {
                 case 0:
                     Eye(p, 0.2f, 0.1f, false);
                     break;
                 case 1:
-                    p.localPosition = new Vector3(0.155f * side, 1.53f, 0.35f);
+                    p.localPosition = FacePoint(shape, 0.155f * side, ey - 0.02f, 0.055f);
                     Eye(p, 0.27f, 0.15f, true);
                     break;
                 case 2:

@@ -455,6 +455,13 @@ public partial class GameUI
         return page;
     }
 
+    /// <summary>Carte dont l'écran des résultats montre le classement : celle qu'on clique pour la suite si c'est un parcours.</summary>
+    int ResultsBoardMap() =>
+        manager.NextMode == GameMode.Parkour && OnlineLeaderboard.IdFor(manager.NextMap) != null ? manager.NextMap : manager.MapId;
+
+    bool ResultsBoardVisible() =>
+        OnlineLeaderboard.IdFor(ResultsBoardMap()) != null && (manager.IsParkour || manager.NextMode == GameMode.Parkour);
+
     VisualElement BuildResults()
     {
         var page = V("screen-center");
@@ -473,14 +480,14 @@ public partial class GameUI
         left.style.marginRight = 36;
         var scroll = new ScrollView(ScrollViewMode.Vertical);
         scroll.style.maxHeight = 520;
-        menuRefreshers.Add(() => scroll.style.maxHeight = manager.IsParkour ? 250 : 520); // place pour le classement mondial
+        menuRefreshers.Add(() => scroll.style.maxHeight = ResultsBoardVisible() ? 250 : 520); // place pour le classement mondial
         resultsList = V();
         scroll.Add(resultsList);
         left.Add(scroll);
         resultsWait = L("En attente de l'hôte pour la prochaine manche…", "muted");
         resultsWait.style.marginTop = 12;
         left.Add(resultsWait);
-        left.Add(LeaderboardPanel(() => manager.MapId, () => manager.IsParkour)); // classement mondial du parcours qu'on vient de faire
+        left.Add(LeaderboardPanel(ResultsBoardMap, ResultsBoardVisible)); // classement du parcours choisi pour la suite, sinon de celui qu'on vient de faire
         cols.Add(left);
 
         resultsNext = V("grow");

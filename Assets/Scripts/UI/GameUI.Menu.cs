@@ -7,7 +7,7 @@ using UnityEngine.UIElements;
 /// <summary>Écrans de menu : titre, partie sur ce PC, en ligne, salon, options.</summary>
 public partial class GameUI
 {
-    enum MenuPage { Title, Play, Online, Lobby, Options, Character, Keys, Leaderboards }
+    enum MenuPage { Title, Play, Online, Lobby, Options, Character, Keys, Leaderboards, RecordKey }
 
     MenuPage current = MenuPage.Title;
     readonly Dictionary<MenuPage, VisualElement> pages = new Dictionary<MenuPage, VisualElement>();
@@ -35,6 +35,7 @@ public partial class GameUI
         pages[MenuPage.Character] = BuildCharacterPage();
         pages[MenuPage.Keys] = BuildKeysPage();
         pages[MenuPage.Leaderboards] = BuildLeaderboardsPage();
+        pages[MenuPage.RecordKey] = BuildRecordKeyPage();
         foreach (var p in pages.Values) menuLayer.Add(p);
         Go(MenuPage.Title);
     }

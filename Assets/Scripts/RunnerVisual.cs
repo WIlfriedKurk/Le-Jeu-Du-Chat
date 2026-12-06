@@ -33,6 +33,8 @@ public class RunnerVisual : MonoBehaviour
     }
 
     public static readonly Vector3 HandRest = new Vector3(0.62f, 1.12f, 0.2f);
+    /// <summary>Écart de la main pour les corps larges (1 = corps classique).</summary>
+    public float handSpread = 1f;
     static readonly Vector3 HandWind = new Vector3(0.78f, 1.45f, -0.2f);
     static readonly Vector3 HandStrike = new Vector3(-0.3f, 1.3f, 0.75f);
     static readonly Quaternion RotWind = Quaternion.Euler(-20f, 40f, -25f);
@@ -97,7 +99,7 @@ public class RunnerVisual : MonoBehaviour
         // Main flottante
         if (hand)
         {
-            Vector3 rest = new Vector3(HandRest.x, HandRest.y * scaleY, HandRest.z);
+            Vector3 rest = new Vector3(HandRest.x * handSpread, HandRest.y * scaleY, HandRest.z);
             Vector3 pos;
             Quaternion rot;
             Vector3 sc = Vector3.one;

@@ -3,7 +3,8 @@ using UnityEngine;
 using UnityEngine.UIElements;
 
 /// <summary>
-/// Écran Personnage : couleur, yeux, oreilles, main (forme et couleur) et panneau à texte,
+/// Écran Personnage, en onglets : corps (couleur, silhouette, motif), visage (yeux, bouche),
+/// tête (oreilles, chapeau, accessoire), main et panneau,
 /// avec un aperçu 3D qui tourne et met des claques.
 /// </summary>
 public partial class GameUI
@@ -17,6 +18,7 @@ public partial class GameUI
     string previewKey = "";
     float nextPreviewSlap;
     TextField signField;
+    int characterTab;
 
     VisualElement BuildCharacterPage()
     {
@@ -33,49 +35,87 @@ public partial class GameUI
         var left = V("preview-box");
         previewImage = V("preview-image");
         left.Add(previewImage);
+        var tools = V("row");
+        tools.style.marginTop = 12;
         var test = B("Tester la claque", () => { if (previewChar) previewChar.GetComponent<RunnerVisual>()?.TriggerSwing(); }, "btn-small");
-        test.style.marginTop = 12;
-        left.Add(test);
+        tools.Add(test);
+        var dice = B("Au hasard", () =>
+        {
+            var rnd = new System.Random();
+            manager.PlayerLook = CharacterLook.RandomFor(rnd.Next(RunnerFactory.Palette.Length), rnd);
+        }, "btn-small");
+        dice.style.marginLeft = 10;
+        tools.Add(dice);
+        left.Add(tools);
         row.Add(left);
 
-        // Colonne 1 : corps et yeux
-        var c1 = V("grow");
-        c1.style.marginLeft = 40;
-        c1.style.flexBasis = 0;
-        row.Add(c1);
-        var t1 = L("COULEUR", "h2");
-        t1.style.marginTop = 0;
-        c1.Add(t1);
-        c1.Add(SwatchRow(RunnerFactory.Palette.Length, i => RunnerFactory.Palette[i], () => manager.PlayerLook.color,
-            i => SetLook(l => { l.color = i; return l; })));
-        c1.Add(L("YEUX", "h2"));
-        c1.Add(ChoiceRow(CharacterLook.EyeStyles, () => manager.PlayerLook.EyeStyle, i => SetLook(l => { l.eyes = i; return l; })));
-        c1.Add(L("COULEUR DES YEUX", "h2"));
-        c1.Add(SwatchRow(CharacterLook.EyeColors.Length, i => CharacterLook.EyeColors[i], () => Mathf.Abs(manager.PlayerLook.eyeColor) % CharacterLook.EyeColors.Length,
-            i => SetLook(l => { l.eyeColor = i; return l; })));
-        c1.Add(L("OREILLES DE CHAT", "h2"));
-        c1.Add(ChoiceRow(new[] { "Oui", "Non" }, () => manager.PlayerLook.ears ? 0 : 1, i => SetLook(l => { l.ears = i == 0; return l; })));
+        // À droite : onglets (corps, visage, tête, main et panneau)
+        var right = V("grow");
+        right.style.marginLeft = 40;
+        right.style.flexBasis = 0;
+        row.Add(right);
+        var tabNames = new[] { "Corps", "Visage", "Tête", "Main et panneau" };
+        right.Add(ChoiceRow(tabNames, () => characterTab, i => characterTab = i));
+        var tabs = new VisualElement[tabNames.Length];
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            int id = i;
+            tabs[i] = V();
+            tabs[i].style.marginTop = 4;
+            right.Add(tabs[i]);
+            menuRefreshers.Add(() => Show(tabs[id], characterTab == id));
+        }
 
-        // Colonne 2 : main et panneau
-        var c2 = V("grow");
-        c2.style.marginLeft = 40;
-        c2.style.flexBasis = 0;
-        row.Add(c2);
-        var t2 = L("MAIN", "h2");
-        t2.style.marginTop = 0;
-        c2.Add(t2);
-        c2.Add(ChoiceRow(CharacterLook.HandStyles, () => manager.PlayerLook.HandStyle, i => SetLook(l => { l.hand = i; return l; })));
-        c2.Add(L("COULEUR DE LA MAIN", "h2"));
-        c2.Add(SwatchRow(CharacterLook.HandColorNames.Length, CharacterLook.HandSwatch, () => manager.PlayerLook.HandColorIndex,
+        VisualElement Section(VisualElement tab, string title)
+        {
+            var t = L(title, "h2");
+            tab.Add(t);
+            return t;
+        }
+
+        // Corps
+        Section(tabs[0], "COULEUR");
+        tabs[0].Add(SwatchRow(RunnerFactory.Palette.Length, i => RunnerFactory.Palette[i], () => manager.PlayerLook.color,
+            i => SetLook(l => { l.color = i; return l; })));
+        Section(tabs[0], "SILHOUETTE");
+        tabs[0].Add(ChoiceRow(CharacterLook.Shapes, () => manager.PlayerLook.Shape, i => SetLook(l => { l.shape = i; return l; })));
+        Section(tabs[0], "MOTIF");
+        tabs[0].Add(ChoiceRow(CharacterLook.Patterns, () => manager.PlayerLook.PatternIndex, i => SetLook(l => { l.pattern = i; return l; })));
+
+        // Visage
+        Section(tabs[1], "YEUX");
+        tabs[1].Add(ChoiceRow(CharacterLook.EyeStyles, () => manager.PlayerLook.EyeStyle, i => SetLook(l => { l.eyes = i; return l; })));
+        Section(tabs[1], "COULEUR DES YEUX");
+        tabs[1].Add(SwatchRow(CharacterLook.EyeColors.Length, i => CharacterLook.EyeColors[i], () => Mathf.Abs(manager.PlayerLook.eyeColor) % CharacterLook.EyeColors.Length,
+            i => SetLook(l => { l.eyeColor = i; return l; })));
+        Section(tabs[1], "BOUCHE");
+        tabs[1].Add(ChoiceRow(CharacterLook.Mouths, () => manager.PlayerLook.MouthIndex, i => SetLook(l => { l.mouth = i; return l; })));
+
+        // Tête
+        Section(tabs[2], "OREILLES");
+        tabs[2].Add(ChoiceRow(CharacterLook.EarStyles, () => manager.PlayerLook.EarIndex, i => SetLook(l => { l.earStyle = i; return l; })));
+        Section(tabs[2], "CHAPEAU");
+        tabs[2].Add(ChoiceRow(CharacterLook.Hats, () => manager.PlayerLook.HatIndex, i => SetLook(l => { l.hat = i; return l; })));
+        Section(tabs[2], "ACCESSOIRE");
+        tabs[2].Add(ChoiceRow(CharacterLook.Accessories, () => manager.PlayerLook.AccessoryIndex, i => SetLook(l => { l.accessory = i; return l; })));
+        var accentHint = L("Le chapeau et l'accessoire prennent la couleur de la main (onglet « Main et panneau »).", "muted");
+        accentHint.style.marginTop = 10;
+        tabs[2].Add(accentHint);
+
+        // Main et panneau
+        Section(tabs[3], "MAIN");
+        tabs[3].Add(ChoiceRow(CharacterLook.HandStyles, () => manager.PlayerLook.HandStyle, i => SetLook(l => { l.hand = i; return l; })));
+        Section(tabs[3], "COULEUR DE LA MAIN ET DES ACCESSOIRES");
+        tabs[3].Add(SwatchRow(CharacterLook.HandColorNames.Length, CharacterLook.HandSwatch, () => manager.PlayerLook.HandColorIndex,
             i => SetLook(l => { l.handColor = i; return l; })));
-        c2.Add(L("PANNEAU", "h2"));
-        c2.Add(ChoiceRow(new[] { "Avec panneau", "Sans" }, () => manager.PlayerLook.sign ? 0 : 1, i => SetLook(l => { l.sign = i == 0; return l; })));
+        Section(tabs[3], "PANNEAU");
+        tabs[3].Add(ChoiceRow(new[] { "Avec panneau", "Sans" }, () => manager.PlayerLook.sign ? 0 : 1, i => SetLook(l => { l.sign = i == 0; return l; })));
         signField = new TextField { maxLength = 14, value = manager.PlayerSign };
         signField.AddToClassList("field");
         signField.style.marginTop = 12;
         signField.RegisterValueChangedCallback(e => manager.PlayerSign = CharacterLook.CleanSign(e.newValue));
-        c2.Add(signField);
-        c2.Add(L("Écris ce que tu veux (14 caractères). Les autres le lisent sur le panneau planté dans ton dos.", "muted"));
+        tabs[3].Add(signField);
+        tabs[3].Add(L("Écris ce que tu veux (14 caractères). Les autres le lisent sur le panneau planté dans ton dos.", "muted"));
 
         p.Add(Footer(B("Retour", CloseOptions, "btn-primary"))); // revient au titre, au salon ou au jeu selon d'où on vient
         return page;
