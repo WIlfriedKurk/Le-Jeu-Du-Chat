@@ -14,7 +14,11 @@ public partial class GameUI
         var p = V("panel panel-wide");
         page.Add(p);
         p.Add(L("Touches", "h1"));
-        p.Add(L("Clique sur une case puis appuie sur la touche voulue (clavier ou souris). Échap annule, Suppr efface la case. La manette garde ses boutons.", "muted"));
+        p.Add(L("Clique sur une case puis appuie sur la touche voulue (clavier ou souris). Échap annule, Suppr efface la case. Échap ouvre toujours le menu. La manette garde ses boutons.", "muted"));
+        p.style.maxHeight = 1040;
+        var body = new ScrollView(ScrollViewMode.Vertical);
+        body.style.flexShrink = 1;
+        body.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
 
         var header = V("bind-row");
         var hAction = L("ACTION", "h2");
@@ -27,10 +31,17 @@ public partial class GameUI
         hAlt.style.unityTextAlign = TextAnchor.MiddleCenter;
         foreach (var l in new[] { hAction, hKey, hAlt }) { l.style.marginTop = 0; l.style.marginBottom = 0; header.Add(l); }
         p.Add(header);
+        p.Add(body);
 
         for (int a = 0; a < Bindings.Count; a++)
         {
             int action = a;
+            if (a == 0 || a == Bindings.FirstMenuAction)
+            {
+                var section = L(a == 0 ? "DÉPLACEMENTS ET CLAQUE" : "PARCOURS, AIDE ET MENU", "card-tag");
+                section.style.marginTop = a == 0 ? 6 : 18;
+                body.Add(section);
+            }
             var row = V("bind-row");
             row.Add(L(Bindings.Names[a], "bind-name"));
             for (int s = 0; s < 2; s++)
@@ -48,7 +59,7 @@ public partial class GameUI
                 });
                 row.Add(b);
             }
-            p.Add(row);
+            body.Add(row);
         }
 
         var presets = V("row");
@@ -74,7 +85,7 @@ public partial class GameUI
         if (k == KeyCode.Delete) { Bindings.Set((GameAction)listenAction, listenSlot, KeyCode.None); listenAction = -1; return; }
         if (Bindings.IsReserved(k))
         {
-            manager.ShowStatus($"La touche {Bindings.KeyName(k)} est réservée (menus, aide ou rejouer).");
+            manager.ShowStatus($"La touche {Bindings.KeyName(k)} est réservée (Échap : menus).");
             return;
         }
         Bindings.Set((GameAction)listenAction, listenSlot, k);

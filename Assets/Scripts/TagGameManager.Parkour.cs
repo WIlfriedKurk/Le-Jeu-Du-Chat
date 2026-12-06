@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
@@ -59,15 +59,15 @@ public partial class TagGameManager
     public void SetNextMode(GameMode m)
     {
         NextMode = m;
-        if (MapLibrary.IsParkour(NextMap) != (m == GameMode.Parkour))
-            NextMap = m == GameMode.Parkour && MapLibrary.IsParkour(MapId) == true ? MapId : Enumerable.Range(0, MapLibrary.Count).First(i => MapLibrary.IsParkour(i) == (m == GameMode.Parkour));
+        if (!MapLibrary.Fits(NextMap, m))
+            NextMap = MapLibrary.Fits(MapId, m) ? MapId : MapLibrary.FirstFor(m);
     }
 
     /// <summary>Rejouer : même manche, ou nouvelle partie si le mode ou la carte ont changé.</summary>
     public void Replay()
     {
         if (!IsAuthority) return;
-        if (NextMode == Mode && NextMap == MapId) { ResetRound(); return; }
+        // Toujours une nouvelle partie complète : bots, durée, apparence et pseudos changés sont pris en compte
         Mode = NextMode;
         MapId = NextMap;
         SavePrefs();
@@ -85,10 +85,8 @@ public partial class TagGameManager
 
     void FixMapForMode()
     {
-        bool wantParkour = Mode == GameMode.Parkour;
-        if (MapLibrary.IsParkour(MapId) == wantParkour) return;
-        int pick = Enumerable.Range(0, MapLibrary.Count).First(i => MapLibrary.IsParkour(i) == wantParkour);
-        SetMap(pick);
+        if (MapLibrary.Fits(MapId, Mode)) return;
+        SetMap(MapLibrary.FirstFor(Mode));
     }
 
     /// <summary>Position de réapparition après le dernier checkpoint franchi.</summary>
@@ -125,6 +123,7 @@ public partial class TagGameManager
     /// <summary>Checkpoints, arrivée et chutes des joueurs de ce PC (tous les PC).</summary>
     void UpdateParkourLocal()
     {
+        if (Mode == GameMode.BacASable && Phase == GamePhase.Playing && CurrentMap != null) { UpdateSandboxLocal(); return; }
         if (!IsParkour || Phase != GamePhase.Playing || CurrentMap == null) return;
         var map = CurrentMap;
         int n = map.checkpoints.Count;
@@ -207,6 +206,7 @@ public partial class TagGameManager
         {
             ghostRecording.Add(new ParkourRecords.GhostFrame { t = r.FinishTime, pos = r.transform.position, yaw = r.transform.eulerAngles.y });
             record = ParkourRecords.Submit(MapId, r.FinishTime, ghostRecording);
+            OnlineLeaderboard.Submit(MapId, r.FinishTime); // classement mondial (le service garde ton meilleur temps)
             if (record) ghostPlayback = new List<ParkourRecords.GhostFrame>(ghostRecording);
         }
         Color c = medal >= 0 ? ParkourRecords.MedalColor(medal) : new Color(1f, 0.82f, 0.2f);
@@ -269,11 +269,41 @@ public partial class TagGameManager
         StartLocal(1);
     }
 
-    /// <summary>R au clavier, ou bouton Select / Back de la manette : revenir au dernier checkpoint.</summary>
+    public bool IsSandbox => Mode == GameMode.BacASable;
+
+    /// <summary>Bac à sable : l'hôte (ou la partie locale) termine pour passer aux résultats et choisir un autre mode.</summary>
+    public void FinishSandbox()
+    {
+        if (!IsAuthority || !IsSandbox || Phase != GamePhase.Playing) return;
+        Resume();
+        EndRound();
+    }
+
+    /// <summary>Bac à sable : retour au point de départ (chute, touche checkpoint ou recommencer).</summary>
+    void UpdateSandboxLocal()
+    {
+        var map = CurrentMap;
+        foreach (var s in Locals)
+        {
+            var r = s.runner;
+            if (r == null || s.parkour == null || r.Eliminated) continue;
+            bool fell = r.transform.position.y < map.killY;
+            if (fell || (CanPlay && (RespawnPressed(s) || RestartPressed(s))))
+            {
+                Vector3 pos = r.StartPos;
+                float yaw = r.StartYaw;
+                if (!HasGround(pos) && map.spawns.Count > 0) pos = map.spawns[Mathf.Abs(r.netId) % map.spawns.Count];
+                s.parkour.Teleport(pos, yaw);
+                SetBanner(s, "Retour au départ", Color.white, 1.2f);
+            }
+        }
+    }
+
+    /// <summary>Touche « checkpoint » (R par défaut), ou bouton Select / Back de la manette : revenir au dernier checkpoint.</summary>
     bool RespawnPressed(LocalSlot s)
     {
         if (s.input == null) return false;
-        if (s.input.UsesMouse && Input.GetKeyDown(KeyCode.R)) return true;
+        if (s.input.UsesMouse && Bindings.Down(GameAction.Checkpoint)) return true;
         if (Locals.Count == 1)
         {
             for (int pad = 1; pad <= 4; pad++)
@@ -287,7 +317,7 @@ public partial class TagGameManager
     bool RestartPressed(LocalSlot s)
     {
         if (s.input == null) return false;
-        if (s.input.UsesMouse && Input.GetKeyDown(KeyCode.Backspace)) return true;
+        if (s.input.UsesMouse && Bindings.Down(GameAction.Recommencer)) return true;
         if (Locals.Count == 1)
         {
             for (int pad = 1; pad <= 4; pad++)

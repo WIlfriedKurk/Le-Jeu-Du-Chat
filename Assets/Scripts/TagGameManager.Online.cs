@@ -113,6 +113,14 @@ public partial class TagGameManager
         }
 
         if (net != null && net.Connected) reconnectTries = 0;
+        // Pseudo et apparence changés en cours de route : envoyés avec le signe de vie (client) ou l'état (hôte)
+        if (net != null)
+        {
+            net.LocalLook = PlayerLook.Pack();
+            net.LocalSign = PlayerSign;
+            string clean = NetSession.Clean(PlayerName);
+            if (!string.IsNullOrEmpty(clean)) net.LocalName = clean;
+        }
         if (reconnectAt > 0f && Time.time >= reconnectAt)
         {
             reconnectAt = -1f;

@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -36,11 +36,16 @@ public class MapAudit : MonoBehaviour
     public IEnumerator Run()
     {
         yield return null;
+        manager.SuspendPrefs = true; // l'audit ne touche jamais aux préférences du joueur
+        var args = System.Environment.GetCommandLineArgs();
+        int only = System.Array.IndexOf(args, "-auditseule");
+        int onlyId = only >= 0 && only + 1 < args.Length && int.TryParse(args[only + 1], out int o) ? o : -1;
         // Réglages du joueur restaurés à la fin
         var savedMode = manager.Mode;
         int savedBots = manager.BotCount, savedMap = manager.MapId, savedLocals = manager.LocalPlayerCount;
         for (int id = 0; id < MapLibrary.Count; id++)
         {
+            if (onlyId >= 0 && id != onlyId) continue;
             manager.LoadMap(id);
             yield return null;
             yield return new WaitForFixedUpdate();
@@ -52,7 +57,6 @@ public class MapAudit : MonoBehaviour
         manager.BotCount = savedBots;
         manager.MapId = savedMap;
         manager.LocalPlayerCount = savedLocals;
-        manager.SavePrefs();
         Log("Fin de l'audit");
         Application.Quit();
     }

@@ -115,7 +115,8 @@ public class BotBrain : MonoBehaviour
         Vector3 wish = desiredDir.sqrMagnitude > 0.01f ? moveDir : Vector3.zero;
 
         if (wish != Vector3.zero && Time.time >= stunUntil &&
-            ParkourUtil.FindLedge(transform.position, wish, cc.radius, 0.5f, 5.2f, out Vector3 ledge)) // rebord, ou escalade d'un mur jusqu'à 5 m
+            ParkourUtil.FindLedge(transform.position, wish, cc.radius, 0.5f, 5.2f, out Vector3 ledge) // rebord, ou escalade d'un mur jusqu'à 5 m
+            && Mathf.Abs(ledge.x) < (gm != null ? gm.arenaHalfSize : 40f) - 0.5f && Mathf.Abs(ledge.z) < (gm != null ? gm.arenaHalfSize : 40f) - 0.5f) // jamais sur les murs du bord
         {
             StartMantle(ledge);
             return;

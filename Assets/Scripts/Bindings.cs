@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-public enum GameAction { Avancer, Reculer, Gauche, Droite, Sauter, Sprint, Glisser, Claque }
+public enum GameAction { Avancer, Reculer, Gauche, Droite, Sauter, Sprint, Glisser, Claque, Checkpoint, Recommencer, Aide, Pause }
 
 /// <summary>
 /// Touches du clavier et de la souris, personnalisables (deux touches par action), enregistrées dans les préférences.
@@ -9,7 +9,11 @@ public enum GameAction { Avancer, Reculer, Gauche, Droite, Sauter, Sprint, Gliss
 public static class Bindings
 {
     public static readonly string[] Names =
-        { "Avancer", "Reculer", "Aller à gauche", "Aller à droite", "Sauter / escalader", "Sprint", "Glisser / s'accroupir", "Claque" };
+        { "Avancer", "Reculer", "Aller à gauche", "Aller à droite", "Sauter / escalader", "Sprint", "Glisser / s'accroupir", "Claque",
+          "Revenir au checkpoint", "Recommencer (chrono à zéro)", "Afficher / cacher l'aide", "Pause / menu" };
+
+    /// <summary>Première action de la partie « jeu et menus » (le reste : déplacements).</summary>
+    public const int FirstMenuAction = (int)GameAction.Checkpoint;
 
     public static int Count => Names.Length;
 
@@ -23,9 +27,13 @@ public static class Bindings
         { KeyCode.LeftShift, KeyCode.RightShift },
         { KeyCode.C, KeyCode.LeftControl },
         { KeyCode.Mouse0, KeyCode.None },
+        { KeyCode.R, KeyCode.None },
+        { KeyCode.Backspace, KeyCode.None },
+        { KeyCode.H, KeyCode.None },
+        { KeyCode.P, KeyCode.None },  // Échap marche toujours en plus
     };
 
-    static readonly KeyCode[,] keys = new KeyCode[8, 2];
+    static readonly KeyCode[,] keys = new KeyCode[Names.Length, 2];
     static bool loaded;
 
     public static event Action Changed;
@@ -137,8 +145,8 @@ public static class Bindings
         return s;
     }
 
-    /// <summary>Touches qu'on ne peut pas attribuer (réservées aux menus).</summary>
-    public static bool IsReserved(KeyCode k) => k == KeyCode.Escape || k == KeyCode.H || k == KeyCode.R || k == KeyCode.Backspace;
+    /// <summary>Touches qu'on ne peut pas attribuer : Échap (menus, toujours actif) et Suppr (efface la case).</summary>
+    public static bool IsReserved(KeyCode k) => k == KeyCode.Escape || k == KeyCode.Delete;
 
     static KeyCode[] candidates;
 

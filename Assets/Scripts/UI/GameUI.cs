@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -57,6 +57,7 @@ public partial class GameUI : MonoBehaviour
     System.Collections.IEnumerator CaptureTour(string dir)
     {
         System.IO.Directory.CreateDirectory(dir);
+        manager.SuspendPrefs = true;
         void Snap(string n) => ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, n + ".png"));
         // Réglages du joueur restaurés à la fin : la visite ne doit rien changer à ses préférences
         var savedMode = manager.Mode;
@@ -66,10 +67,12 @@ public partial class GameUI : MonoBehaviour
 
         yield return new WaitForSeconds(2.5f);
         Snap("1_titre"); yield return wait;
+        whatsNewOpen = false; // sans l'enregistrer : le joueur la verra quand même
         Go(MenuPage.Play); yield return wait; Snap("2_partie"); yield return wait;
         Go(MenuPage.Online); yield return wait; Snap("3_en_ligne"); yield return wait;
         Go(MenuPage.Options); yield return wait; Snap("4_options"); yield return wait;
         Go(MenuPage.Keys); yield return wait; Snap("4a_touches"); yield return wait;
+        Go(MenuPage.Leaderboards); yield return new WaitForSeconds(5f); Snap("4f_classements"); yield return wait;
         Go(MenuPage.Character); yield return new WaitForSeconds(2f); Snap("4b_personnage"); yield return wait;
         var savedLook = manager.PlayerLook;
         string savedSign = manager.PlayerSign;
@@ -95,6 +98,25 @@ public partial class GameUI : MonoBehaviour
 
         manager.StartHost(NetSession.DefaultPort, manager.PlayerName);
         yield return new WaitForSeconds(1.5f); Snap("5_salon"); yield return wait;
+        // Salon rempli de joueurs fictifs (affichage seulement), qui arrivent les uns après les autres
+        lobbyDemo = new List<(string, int)>();
+        var demo = new[] { ("Alice", 2), ("Bob", 5), ("Zoé", 8), ("Max", 3), ("Lina", 6), ("Tom", 10), ("Nour", 1) };
+        for (int d = 0; d < demo.Length; d++)
+        {
+            var lk = new CharacterLook { color = demo[d].Item2, eyes = d % 6, eyeColor = d % 5, ears = d % 2 == 0, hand = d % 4, handColor = (d + 2) % 5, sign = d % 3 == 0 };
+            lobbyDemo.Add((demo[d].Item1, lk.Pack()));
+            yield return new WaitForSeconds(0.35f);
+            if (d == 2) { yield return new WaitForSeconds(1.5f); Snap("5a_salon_4_joueurs"); }
+        }
+        yield return new WaitForSeconds(0.25f); Snap("5b_salon_arrivee");
+        yield return new WaitForSeconds(2f); Snap("5c_salon_plein"); yield return wait;
+        lobbyDemo = null;
+        manager.StopSession();
+
+        // Bac à sable
+        manager.SetMode(GameMode.BacASable);
+        manager.StartLocal(1);
+        yield return new WaitForSeconds(4f); Snap("6b_bac_a_sable"); yield return wait;
         manager.StopSession();
 
         manager.Mode = GameMode.Classique;
@@ -125,8 +147,9 @@ public partial class GameUI : MonoBehaviour
         manager.StopSession();
 
         // Les deux parcours, et les options ouvertes en pleine partie
-        for (int m = 5; m <= 9; m++)
+        for (int m = 5; m < MapLibrary.Count; m++)
         {
+            if (!MapLibrary.IsParkour(m)) continue;
             manager.SetMode(GameMode.Parkour);
             manager.SetMap(m);
             manager.StartLocal(1);
@@ -142,7 +165,6 @@ public partial class GameUI : MonoBehaviour
         manager.Mode = savedMode;
         manager.RoundLength = savedLength;
         manager.LocalPlayerCount = savedLocals;
-        manager.SavePrefs();
         Application.Quit();
     }
 
@@ -182,9 +204,10 @@ public partial class GameUI : MonoBehaviour
         Show(menuLayer, inMenu || optionsOverlay);
         Show(hudLayer, !inMenu);
         if (inMenu || optionsOverlay) UpdateMenus();
+        UpdateLobbyStage(inMenu && current == MenuPage.Lobby);
         if (!inMenu)
         {
-            if (Input.GetKeyDown(KeyCode.H)) helpVisible = !helpVisible;
+            if (Bindings.Down(GameAction.Aide)) helpVisible = !helpVisible;
             UpdateHud();
         }
         UpdateOverlays();
@@ -332,6 +355,7 @@ public partial class GameUI : MonoBehaviour
     {
         AudioListener.volume = PlayerPrefs.GetFloat("volume", 0.8f);
         PlayerParkour.FovSetting = PlayerPrefs.GetFloat("fov", 80f);
+        PlayerParkour.AutoSprint = PlayerPrefs.GetInt("sprintAuto", 0) == 1;
         int q = PlayerPrefs.GetInt("qualite", -1);
         if (q >= 0 && q < QualitySettings.names.Length) QualitySettings.SetQualityLevel(q, true);
         helpVisible = PlayerPrefs.GetInt("aide", 1) == 1;
@@ -343,6 +367,7 @@ public partial class GameUI : MonoBehaviour
     {
         PlayerPrefs.SetFloat("volume", AudioListener.volume);
         PlayerPrefs.SetFloat("fov", PlayerParkour.FovSetting);
+        PlayerPrefs.SetInt("sprintAuto", PlayerParkour.AutoSprint ? 1 : 0);
         PlayerPrefs.SetInt("qualite", QualitySettings.GetQualityLevel());
         PlayerPrefs.SetInt("aide", helpVisible ? 1 : 0);
         PlayerPrefs.SetFloat("musique", Music.Volume);

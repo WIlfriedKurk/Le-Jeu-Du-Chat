@@ -11,6 +11,8 @@ public class PlayerParkour : MonoBehaviour
 {
     /// <summary>Champ de vision choisi dans les options.</summary>
     public static float FovSetting = 80f;
+    /// <summary>Option : sprint toujours actif (la touche de sprint n'est plus nécessaire).</summary>
+    public static bool AutoSprint;
 
     [Header("Références")]
     public Camera cam;
@@ -152,7 +154,7 @@ public class PlayerParkour : MonoBehaviour
         transform.rotation = Quaternion.Euler(0f, yaw, 0f);
 
         Vector2 move = canControl ? input.Move : Vector2.zero;
-        bool sprintHeld = canControl && input.Sprint;
+        bool sprintHeld = canControl && (input.Sprint || AutoSprint);
         bool crouchHeld = canControl && input.CrouchHeld;
         bool crouchPressed = canControl && input.CrouchDown;
         bool jumpHeld = canControl && input.JumpHeld;

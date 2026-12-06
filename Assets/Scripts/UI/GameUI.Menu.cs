@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -7,7 +7,7 @@ using UnityEngine.UIElements;
 /// <summary>Écrans de menu : titre, partie sur ce PC, en ligne, salon, options.</summary>
 public partial class GameUI
 {
-    enum MenuPage { Title, Play, Online, Lobby, Options, Character, Keys }
+    enum MenuPage { Title, Play, Online, Lobby, Options, Character, Keys, Leaderboards }
 
     MenuPage current = MenuPage.Title;
     readonly Dictionary<MenuPage, VisualElement> pages = new Dictionary<MenuPage, VisualElement>();
@@ -34,6 +34,7 @@ public partial class GameUI
         pages[MenuPage.Options] = BuildOptions();
         pages[MenuPage.Character] = BuildCharacterPage();
         pages[MenuPage.Keys] = BuildKeysPage();
+        pages[MenuPage.Leaderboards] = BuildLeaderboardsPage();
         foreach (var p in pages.Values) menuLayer.Add(p);
         Go(MenuPage.Title);
     }
@@ -82,19 +83,92 @@ public partial class GameUI
         pseudoField = new TextField { maxLength = 16, value = manager.PlayerName };
         pseudoField.AddToClassList("field");
         pseudoField.AddToClassList("grow");
-        pseudoField.RegisterValueChangedCallback(e => manager.PlayerName = NetSession.Clean(e.newValue));
+        pseudoField.RegisterValueChangedCallback(e => { manager.PlayerName = NetSession.Clean(e.newValue); OnlineLeaderboard.NameChanged(); });
         row.Add(pseudoField);
         side.Add(row);
 
         side.Add(B("Jouer sur ce PC", () => Go(MenuPage.Play), "btn-primary"));
         side.Add(B("Jouer en ligne", () => Go(MenuPage.Online)));
         side.Add(B("Tutoriel", () => { SaveUiPrefs(); manager.StartTutorial(); }));
+        side.Add(B("Classements", OpenLeaderboards));
         side.Add(B("Personnage", () => Go(MenuPage.Character)));
         side.Add(B("Options", () => Go(MenuPage.Options)));
         side.Add(B("Quitter", () => { SaveUiPrefs(); Application.Quit(); }, "btn-ghost"));
         side.Add(UpdateBanner());
-        side.Add(L("Version " + UpdateChecker.CurrentVersion, "version"));
+        var versionRow = V("row version-row");
+        versionRow.style.alignItems = Align.Center;
+        versionRow.Add(L("Version " + UpdateChecker.CurrentVersion, "version"));
+        var news = B("Quoi de neuf ?", OpenWhatsNew, "btn-small btn-ghost");
+        news.style.marginLeft = 12;
+        versionRow.Add(news);
+        side.Add(versionRow);
+        page.Add(BuildWhatsNew());
         return page;
+    }
+
+    // ---------------------------------------------------------------- Classement mondial des parcours
+
+    /// <summary>Top 10 du parcours choisi (pseudo et temps) et ta place, lus sur Unity Leaderboards.</summary>
+    VisualElement LeaderboardPanel(Func<int> map, Func<bool> visible, int maxRows = 10)
+    {
+        var box = V("lb-box");
+        var head = V("lb-head");
+        var title = L("", "card-tag");
+        title.style.marginBottom = 0;
+        head.Add(title);
+        var count = L("", "card-tag");
+        count.style.marginBottom = 0;
+        head.Add(count);
+        box.Add(head);
+        var cols = V("row");
+        cols.style.alignItems = Align.FlexStart;
+        cols.style.marginTop = 6;
+        var left = V("grow");
+        var right = V("grow");
+        right.style.marginLeft = 24;
+        cols.Add(left);
+        cols.Add(right);
+        box.Add(cols);
+        var status = L("", "lb-me");
+        box.Add(status);
+        string lastKey = null;
+
+        // Une ligne du tableau : pastille de rang (or, argent, bronze), pseudo, temps ; ta ligne en noir
+        VisualElement Row(OnlineLeaderboard.Entry e)
+        {
+            var row = V("lb-row");
+            row.EnableInClassList("me", e.me);
+            var rank = L(e.rank.ToString(), "lb-rank");
+            if (e.rank <= 3) rank.AddToClassList("r" + e.rank);
+            row.Add(rank);
+            row.Add(L(e.name, "lb-name"));
+            row.Add(L(TagGameManager.FormatRaceTime(e.time), "lb-time"));
+            return row;
+        }
+
+        menuRefreshers.Add(() =>
+        {
+            bool show = visible();
+            Show(box, show);
+            if (!show) return;
+            int id = map();
+            var board = OnlineLeaderboard.Get(id);
+            if (board == null) { Show(box, false); return; }
+            string key = id + "|" + board.fetchedAt + "|" + board.loading + "|" + board.error;
+            if (key == lastKey) return;
+            lastKey = key;
+            title.text = "CLASSEMENT MONDIAL · " + MapLibrary.Names[id].Replace("Parcours : ", "").ToUpperInvariant();
+            count.text = board.top.Count > 0 ? $"TOP {board.top.Count}" : "";
+            left.Clear();
+            right.Clear();
+            int shown = Mathf.Min(board.top.Count, maxRows), perCol = (shown + 1) / 2;
+            for (int i = 0; i < shown; i++) (i < perCol ? left : right).Add(Row(board.top[i]));
+            if (board.error != null) status.text = board.error;
+            else if (board.loading && board.top.Count == 0) status.text = "Chargement du classement…";
+            else if (board.top.Count == 0) status.text = "Personne n'a encore de temps : sois le premier !";
+            else status.text = board.mine != null ? $"Toi : {board.mine.rank}e · {TagGameManager.FormatRaceTime(board.mine.time)}" : "Tu n'as pas encore de temps sur ce parcours.";
+        });
+        return box;
     }
 
     // ---------------------------------------------------------------- Mise à jour
@@ -196,16 +270,32 @@ public partial class GameUI
             "Le porteur de la bombe a 30 secondes pour la refiler d'une claque. Sinon il explose et regarde la suite. Le dernier debout gagne.", editable));
         cards.Add(ModeCard(GameMode.Parkour, "MODE 4", "Parkour",
             "Une course chronométrée sur un parcours. Si tu tombes, tu repars du dernier checkpoint. Le plus rapide gagne (sans bots).", editable));
+        cards.Add(ModeCard(GameMode.BacASable, "MODE 5", "Bac à sable",
+            "Un grand terrain libre pour essayer tous les mouvements, sans chrono ni chat.", editable));
         return cards;
     }
 
     bool modeCompact, modeForNext;
 
+    static string ModeDescription(GameMode m) => m == GameMode.Contamination ? "Chaque claque d'un chat contamine un survivant, qui chasse à son tour. Le dernier survivant gagne."
+        : m == GameMode.Bombe ? "Le porteur de la bombe a 30 secondes pour la refiler d'une claque. Sinon il explose et regarde la suite. Le dernier debout gagne."
+        : m == GameMode.Parkour ? "Une course chronométrée sur un parcours. Si tu tombes, tu repars du dernier checkpoint. Le plus rapide gagne (sans bots)."
+        : m == GameMode.BacASable ? "Un grand terrain libre pour essayer tous les mouvements : rampes, rails, tremplins, glace, escalade. Pas de chrono, pas de chat : juste pour s'amuser (bots possibles)."
+        : "Le chat transmet son rôle d'une claque. À la fin, celui qui a été chat le plus longtemps perd.";
+
     VisualElement ModeCard(GameMode mode, string tag, string title, string text, Func<bool> editable)
     {
         var c = V(modeCompact ? "card card-compact" : "card");
         c.Add(L(tag, "card-tag"));
-        c.Add(L(title, "card-title"));
+        var titleLabel = L(title, "card-title");
+        c.Add(titleLabel);
+        if (modeCompact)
+        {
+            // Cinq modes sur une ligne : titres un peu plus petits pour que « Contamination » tienne
+            titleLabel.style.fontSize = 18;
+            c.style.paddingLeft = 14;
+            c.style.paddingRight = 10;
+        }
         if (!modeCompact) c.Add(L(text, "card-text"));
         bool next = modeForNext;
         Action select = () => { if (!editable()) return; if (next) manager.SetNextMode(mode); else manager.SetMode(mode); };
@@ -312,7 +402,7 @@ public partial class GameUI
             int id = i;
             var c = V("card card-compact");
             c.Add(L(MapLibrary.Tags[i], "card-tag"));
-            c.Add(L(MapLibrary.Names[i], "card-title"));
+            c.Add(L(MapLibrary.Names[i].Replace("Parcours : ", ""), "card-title")); // l'étiquette dit déjà PARKOUR
             if (!compact) c.Add(L(MapLibrary.Descriptions[i], "card-text"));
             Label recordLabel = null;
             if (MapLibrary.IsParkour(i))
@@ -327,8 +417,7 @@ public partial class GameUI
             c.userData = pick;
             menuRefreshers.Add(() =>
             {
-                bool parkour = (next ? manager.NextMode : manager.Mode) == GameMode.Parkour;
-                Show(c, MapLibrary.IsParkour(id) == parkour); // cartes de parcours en mode Parkour seulement
+                Show(c, MapLibrary.Fits(id, next ? manager.NextMode : manager.Mode)); // cartes de parcours en Parkour, bac à sable en Bac à sable
                 c.EnableInClassList("selected", (next ? manager.NextMap : manager.MapId) == id);
                 if (recordLabel != null)
                 {
@@ -349,15 +438,16 @@ public partial class GameUI
         var all = MapCards(editable, true, forNext);
         var grid = V();
         var cards = all.Children().ToList();
-        bool? lastKind = null;
-        // Les lignes sont refaites quand on passe d'un mode de chat au Parkour (cartes différentes)
+        int lastKind = -1;
+        // Les lignes sont refaites quand on change de famille de cartes (chat, parcours, bac à sable)
         menuRefreshers.Add(() =>
         {
-            bool kind = (forNext ? manager.NextMode : manager.Mode) == GameMode.Parkour;
+            var mode = forNext ? manager.NextMode : manager.Mode;
+            int kind = mode == GameMode.Parkour ? 1 : mode == GameMode.BacASable ? 2 : 0;
             if (lastKind == kind) return;
             lastKind = kind;
             grid.Clear();
-            var visible = cards.Where((c, i) => MapLibrary.IsParkour(i) == kind).ToList();
+            var visible = cards.Where((c, i) => MapLibrary.Fits(i, mode)).ToList();
             for (int i = 0; i < visible.Count; i += perLine)
             {
                 var line = V("cards");
@@ -387,15 +477,19 @@ public partial class GameUI
         var d = DurationSeg(editable);
         d.style.marginRight = 40;
         row.Add(d);
+        menuRefreshers.Add(() => Show(d, !manager.IsSandbox)); // pas de fin en bac à sable
         var b = BotsStepper(editable);
         b.Q<Label>(className: "setting-label").style.width = 90;
         row.Add(b);
+        menuRefreshers.Add(() => Show(b, !manager.IsParkour)); // pas de bots en course
 
         // Option de lancement : pseudos cachés pendant la partie (révélés au classement final)
         var wrap = V();
         wrap.Add(row);
-        wrap.Add(Seg("Pseudos en partie", new[] { false, true }, v => v ? "Cachés" : "Affichés",
-            () => manager.HideNames, v => manager.HideNames = v, editable));
+        var names = Seg("Pseudos en partie", new[] { false, true }, v => v ? "Cachés" : "Affichés",
+            () => manager.HideNames, v => manager.HideNames = v, editable);
+        wrap.Add(names);
+        menuRefreshers.Add(() => Show(names, !manager.IsParkour && !manager.IsSandbox));
         return wrap;
     }
 
@@ -414,18 +508,30 @@ public partial class GameUI
         page.Add(p);
 
         p.Add(L("Partie sur ce PC", "h1"));
-        p.Add(L("MODE DE JEU", "h2"));
-        p.Add(ModeCards(() => true));
-        p.Add(L("CARTE", "h2"));
-        p.Add(MapCards(() => true));
+        // Le contenu défile si l'écran est trop petit (beaucoup de cartes et le classement en Parkour)
+        p.style.maxHeight = 1040;
+        var body = new ScrollView(ScrollViewMode.Vertical);
+        body.style.flexShrink = 1;
+        body.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+        p.Add(body);
+        body.Add(L("MODE DE JEU", "h2"));
+        body.Add(ModeCards(() => true, true));
+        // Description du mode choisi, sous les cartes (les cartes restent compactes : tout tient à l'écran)
+        var modeDesc = L("", "muted");
+        modeDesc.style.marginTop = 10;
+        menuRefreshers.Add(() => { string d = ModeDescription(manager.Mode); if (modeDesc.text != d) modeDesc.text = d; });
+        body.Add(modeDesc);
+        body.Add(L("CARTE", "h2"));
+        body.Add(MapCardsGrid(() => true)); // trois par ligne : les titres tiennent, même avec 6 parcours
+        body.Add(LeaderboardPanel(() => manager.MapId, () => manager.IsParkour, 4));
 
-        p.Add(L("RÉGLAGES", "h2"));
-        p.Add(Seg("Joueurs sur ce PC", new[] { 1, 2, 3, 4 }, n => n == 1 ? "Seul" : $"{n} joueurs",
+        body.Add(L("RÉGLAGES", "h2"));
+        body.Add(Seg("Joueurs sur ce PC", new[] { 1, 2, 3, 4 }, n => n == 1 ? "Seul" : $"{n} joueurs",
             () => manager.LocalPlayerCount, n => manager.LocalPlayerCount = n, () => true));
         devicesBox = V("chips");
         devicesBox.style.marginLeft = 260;
-        p.Add(devicesBox);
-        p.Add(SettingsRow(() => true));
+        body.Add(devicesBox);
+        body.Add(SettingsRow(() => true));
 
         p.Add(Footer(
             B("Retour", () => Go(MenuPage.Title), "btn-ghost"),
@@ -607,8 +713,22 @@ public partial class GameUI
         lobbyWaitRow.Add(lobbyStatus);
         host.Add(lobbyWaitRow);
 
+        // Ton pseudo et ton apparence, modifiables dans le salon (les autres voient le changement)
+        var meRow = V("row");
+        meRow.style.marginTop = 14;
+        var lobbyPseudo = new TextField { maxLength = 16, value = manager.PlayerName };
+        lobbyPseudo.AddToClassList("field");
+        lobbyPseudo.AddToClassList("grow");
+        lobbyPseudo.RegisterValueChangedCallback(e => { manager.PlayerName = NetSession.Clean(e.newValue); OnlineLeaderboard.NameChanged(); });
+        menuRefreshers.Add(() => { if (lobbyPseudo.focusController?.focusedElement != lobbyPseudo && lobbyPseudo.value != manager.PlayerName) lobbyPseudo.SetValueWithoutNotify(manager.PlayerName); });
+        meRow.Add(lobbyPseudo);
+        var lookBtn = B("Personnage", OpenCharacterOverlay, "btn-small");
+        lookBtn.style.marginLeft = 10;
+        meRow.Add(lookBtn);
+        host.Add(meRow);
+
         host.Add(L("JOUEURS", "h2"));
-        lobbyPlayers = V("player-list");
+        lobbyPlayers = BuildLobbyStage();
         host.Add(lobbyPlayers);
 
         Func<bool> isHost = () => manager.Session == SessionType.Host;
@@ -619,6 +739,7 @@ public partial class GameUI
         lobbySettings.Add(ModeCards(isHost, true));
         lobbySettings.Add(L("CARTE", "h2"));
         lobbySettings.Add(MapCardsGrid(isHost));
+        lobbySettings.Add(LeaderboardPanel(() => manager.MapId, () => manager.IsParkour, 6));
         lobbySettings.Add(SettingsRow(isHost));
         right.Add(lobbySettings);
 
@@ -671,26 +792,12 @@ public partial class GameUI
         List<int> looks = host && net != null
             ? new[] { manager.PlayerLook.Pack() }.Concat(net.Peers.Select(x => x.look)).ToList()
             : manager.lobbyLooks.ToList();
+        if (lobbyDemo != null)
+            foreach (var d in lobbyDemo) { names.Add(d.name); looks.Add(d.look); }
         int hash = (string.Join("|", names) + string.Join(",", looks)).GetHashCode();
         if (hash == lobbyHash) return;
         lobbyHash = hash;
-
-        lobbyPlayers.Clear();
-        for (int i = 0; i < names.Count; i++)
-        {
-            var card = V("player-card");
-            var dot = V("dot");
-            dot.style.backgroundColor = i < looks.Count ? CharacterLook.Unpack(looks[i]).BodyColor : RunnerFactory.Palette[i % RunnerFactory.Palette.Length];
-            card.Add(dot);
-            card.Add(L(names[i], "strong"));
-            if (i == 0)
-            {
-                var tag = L("HÔTE", "badge win");
-                card.Add(tag);
-            }
-            lobbyPlayers.Add(card);
-        }
-        if (names.Count == 0) lobbyPlayers.Add(L("…", "muted"));
+        RebuildLobbyStage(names, looks);
     }
 
     // ---------------------------------------------------------------- Options
@@ -702,6 +809,12 @@ public partial class GameUI
     {
         optionsOverlay = true;
         Go(MenuPage.Options);
+    }
+
+    void OpenCharacterOverlay()
+    {
+        optionsOverlay = true;
+        Go(MenuPage.Character);
     }
 
     void CloseOptions()
@@ -726,6 +839,8 @@ public partial class GameUI
         p.Add(L("CONTRÔLES", "h2"));
         p.Add(SliderRow("Sensibilité souris", 0.5f, 6f, () => KeyboardMouseInput.Sensitivity, v => KeyboardMouseInput.Sensitivity = v, v => v.ToString("0.0")));
         p.Add(SliderRow("Sensibilité manette", 60f, 400f, () => GamepadInput.LookSpeed, v => GamepadInput.LookSpeed = v, v => v.ToString("0")));
+        p.Add(Seg("Sprint", new[] { false, true }, v => v ? "Toujours activé" : "En maintenant la touche",
+            () => PlayerParkour.AutoSprint, v => PlayerParkour.AutoSprint = v, () => true));
         var keysBtn = B("Modifier les touches", () => Go(MenuPage.Keys), "btn-small");
         keysBtn.style.alignSelf = Align.FlexStart;
         keysBtn.style.marginTop = 12;

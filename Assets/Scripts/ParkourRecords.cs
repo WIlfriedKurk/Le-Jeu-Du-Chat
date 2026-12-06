@@ -16,6 +16,7 @@ public static class ParkourRecords
         { 7, new[] { 15f, 22f, 35f } },   // les Rails
         { 8, new[] { 30f, 42f, 65f } },   // le Port
         { 9, new[] { 75f, 110f, 180f } }, // Entraînement
+        { 11, new[] { 60f, 85f, 130f } }, // la Grande Traversée
     };
 
     public static float[] MedalTimes(int map) => Medals.TryGetValue(map, out var m) ? m : null;
@@ -52,6 +53,16 @@ public static class ParkourRecords
         PlayerPrefs.Save();
         if (ghost != null && ghost.Count > 1) SaveGhost(map, ghost);
         return true;
+    }
+
+    /// <summary>Record repris du classement en ligne (meilleur que celui de ce PC) : sans fantôme.</summary>
+    public static void Import(int map, float time)
+    {
+        if (Disabled || time <= 0f) return;
+        float best = Best(map);
+        if (best >= 0f && time >= best) return;
+        PlayerPrefs.SetFloat(Key(map), time);
+        PlayerPrefs.Save();
     }
 
     /// <summary>Résumé pour les cartes du menu : « Record 0:24,30 · OR ».</summary>

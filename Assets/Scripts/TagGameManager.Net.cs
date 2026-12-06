@@ -181,6 +181,8 @@ public partial class TagGameManager
             w.Write((short)r.SpawnSeq);
             w.Write((short)(r.LastTagger ? r.LastTagger.netId : -1));
             var peer = r.ownerId > 0 ? net.FindPeer(r.ownerId) : null;
+            if (peer != null && r.displayName != peer.name) r.displayName = peer.name; // pseudo changé par le joueur
+            if (r.ownerId == 0 && r.IsLocalHuman && r.displayName != net.LocalName) r.displayName = net.LocalName;
             w.Write((short)(peer?.impulseSeq ?? 0));
             NetSession.WriteV3(w, peer?.impulse ?? Vector3.zero);
             w.Write((short)r.Checkpoint);
@@ -247,6 +249,9 @@ public partial class TagGameManager
             {
                 if (own)
                 {
+                    // Nouvelle manche : l'ancien coureur de ce PC disparaît avant de créer le nouveau
+                    foreach (var old in Locals.ToList()) if (old.runner) RemoveRunner(old.runner);
+                    Locals.Clear();
                     AddLocalSlot(0, 1, new CombinedInput(), name, look, sign, netId, ownerId);
                     r = Locals[0].runner;
                     Locals[0].parkour.Teleport(pos, yaw);
@@ -265,6 +270,7 @@ public partial class TagGameManager
                 r.SlapCount = slaps;
                 r.HitCount = hits;
             }
+            if (r.displayName != name) r.displayName = name; // pseudo changé dans le salon
 
             if (own)
             {
@@ -325,9 +331,8 @@ public partial class TagGameManager
         {
             if (r != null && !seen.Contains(r.netId))
             {
-                bool wasLocal = r.IsLocalHuman;
                 RemoveRunner(r);
-                if (wasLocal) Locals.Clear();
+                Locals.RemoveAll(s => s.runner == r || s.runner == null);
             }
         }
 

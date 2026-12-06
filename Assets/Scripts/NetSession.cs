@@ -39,6 +39,7 @@ public class NetSession
         public string name;
         public int look;
         public string sign = "";
+        public string requested = ""; // pseudo demandé par le joueur (avant ajout d'un numéro s'il est déjà pris)
         public float lastHeard;
         public int lastSlapId = -1;
         public int impulseSeq;
@@ -320,9 +321,17 @@ public class NetSession
                     if (p == null)
                     {
                         if (Peers.Count >= MaxPeers) return;
-                        p = new Peer { id = nextPeerId++, key = from, name = UniqueName(Clean(name)), look = look, sign = sign, lastHeard = now };
+                        p = new Peer { id = nextPeerId++, key = from, name = UniqueName(Clean(name)), requested = Clean(name), look = look, sign = sign, lastHeard = now };
                         Peers.Add(p);
                         PeerJoined?.Invoke(p);
+                    }
+                    else
+                    {
+                        // Le signe de vie du client porte aussi son pseudo et son apparence : changés dans le salon, ils suivent
+                        p.look = look;
+                        p.sign = sign;
+                        string wanted = Clean(name);
+                        if (wanted != p.requested) { p.requested = wanted; p.name = ""; p.name = UniqueName(wanted); }
                     }
                     p.lastHeard = now;
                     var ms = new MemoryStream();

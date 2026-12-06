@@ -52,7 +52,7 @@ public class MapPad
 /// </summary>
 public static partial class MapLibrary
 {
-    public static readonly string[] Names = { "Arène", "Toits de la ville", "Labyrinthe", "Chantier", "Gare de triage", "Parcours : l'Usine", "Parcours : le Ciel", "Parcours : les Rails", "Parcours : le Port", "Entraînement" };
+    public static readonly string[] Names = { "Arène", "Toits de la ville", "Labyrinthe", "Chantier", "Gare de triage", "Parcours : l'Usine", "Parcours : le Ciel", "Parcours : les Rails", "Parcours : le Port", "Entraînement", "Le Parc", "Parcours : la Grande Traversée", "Bac à sable" };
 
     public static readonly string[] Descriptions =
     {
@@ -66,15 +66,32 @@ public static partial class MapLibrary
         "Parcours de vitesse : plaques d'accélération, tremplins et barres de grind au-dessus du vide.",
         "Parcours qui mélange tout : grind, escalade, cheminée, tremplin, virages et une piste de glace qui glisse.",
         "Le tutoriel : chaque mouvement expliqué pas à pas, du saut au grind.",
+        "Un skatepark au milieu des arbres : barres de grind, tremplins vers les feuillages, rampes de saut.",
+        "Le grand parcours : tous les passages des autres parcours, enchaînés sur 300 mètres.",
+        "Un terrain de jeu libre : rampes, rails, tremplins, glace, murs à escalader et à courir. Sans chrono.",
     };
 
-    public static readonly string[] Tags = { "OUVERTE", "TOITS · PLANCHES", "COULOIRS · MURS", "HAUTEUR · PENTES", "WAGONS · QUAIS", "PARKOUR · FACILE", "PARKOUR · DIFFICILE", "PARKOUR · VITESSE", "PARKOUR · GLACE", "TUTORIEL" };
+    public static readonly string[] Tags = { "OUVERTE", "TOITS · PLANCHES", "COULOIRS · MURS", "HAUTEUR · PENTES", "WAGONS · QUAIS", "PARKOUR · FACILE", "PARKOUR · DIFFICILE", "PARKOUR · VITESSE", "PARKOUR · GLACE", "TUTORIEL", "SKATE · ARBRES", "PARKOUR · LONG", "LIBRE · TOUT ESSAYER" };
 
     /// <summary>Carte du parcours d'entraînement (bouton Tutoriel).</summary>
     public const int TutorialId = 9;
 
     /// <summary>Cartes de parcours (mode Parkour) ; les autres sont des cartes de chat.</summary>
-    public static bool IsParkour(int id) => id >= 5;
+    public static bool IsParkour(int id) => id >= 5 && id != 10 && id != SandboxId; // 10 : le Parc, une carte de chat ajoutée après les parcours
+
+    /// <summary>Carte du mode Bac à sable.</summary>
+    public const int SandboxId = 12;
+
+    /// <summary>La carte va-t-elle avec ce mode ? (parcours en Parkour, bac à sable en Bac à sable, cartes de chat sinon)</summary>
+    public static bool Fits(int id, GameMode m) =>
+        m == GameMode.Parkour ? IsParkour(id) : m == GameMode.BacASable ? id == SandboxId : !IsParkour(id) && id != SandboxId;
+
+    /// <summary>Première carte qui va avec ce mode.</summary>
+    public static int FirstFor(GameMode m)
+    {
+        for (int i = 0; i < Count; i++) if (Fits(i, m)) return i;
+        return 0;
+    }
 
     public static int Count => Names.Length;
 
@@ -93,6 +110,9 @@ public static partial class MapLibrary
             case 7: CourseRails(b); break;
             case 8: CoursePort(b); break;
             case 9: CourseTutorial(b); break;
+            case 10: Park(b); break;
+            case 11: CourseLong(b); break;
+            case 12: Sandbox(b); break;
             default: Arena(b); break;
         }
         b.Finish();

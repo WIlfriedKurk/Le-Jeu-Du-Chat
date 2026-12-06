@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -10,7 +10,7 @@ using UnityEngine.Networking;
 public class UpdateChecker : MonoBehaviour
 {
     /// <summary>Version de ce jeu (à augmenter à chaque release).</summary>
-    public const string CurrentVersion = "0.6.4";
+    public const string CurrentVersion = "0.6.5";
 
     const string LatestUrl = "https://api.github.com/repos/WIlfriedKurk/Le-Jeu-Du-Chat/releases/latest";
 

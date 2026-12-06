@@ -77,7 +77,7 @@ public partial class GameUI
         c2.Add(signField);
         c2.Add(L("Écris ce que tu veux (14 caractères). Les autres le lisent sur le panneau planté dans ton dos.", "muted"));
 
-        p.Add(Footer(B("Retour", () => { SaveUiPrefs(); Go(MenuPage.Title); }, "btn-primary")));
+        p.Add(Footer(B("Retour", CloseOptions, "btn-primary"))); // revient au titre, au salon ou au jeu selon d'où on vient
         return page;
     }
 
@@ -145,15 +145,24 @@ public partial class GameUI
         camGo.transform.position = PreviewPos + new Vector3(0f, 1.9f, 6.8f);
         camGo.transform.LookAt(PreviewPos + new Vector3(0f, 1.55f, 0f));
 
-        var lightGo = new GameObject("Lumière d'aperçu");
-        var light = lightGo.AddComponent<Light>();
-        light.type = LightType.Directional;
-        light.intensity = 0.9f;
-        light.cullingMask = 1 << RunnerFactory.PreviewLayer;
-        lightGo.transform.rotation = Quaternion.Euler(20f, 160f, 0f);
+        EnsurePreviewLight();
 
         previewImage.style.backgroundImage = Background.FromRenderTexture(previewRT);
         previewKey = "";
+    }
+
+    Light previewLight;
+
+    /// <summary>Lumière unique du calque d'aperçu (partagée par l'écran Personnage et la scène du salon).</summary>
+    void EnsurePreviewLight()
+    {
+        if (previewLight != null) return;
+        var lightGo = new GameObject("Lumière d'aperçu");
+        previewLight = lightGo.AddComponent<Light>();
+        previewLight.type = LightType.Directional;
+        previewLight.intensity = 0.9f;
+        previewLight.cullingMask = 1 << RunnerFactory.PreviewLayer;
+        lightGo.transform.rotation = Quaternion.Euler(20f, 160f, 0f);
     }
 
     void UpdateCharacterPage()

@@ -25,23 +25,48 @@ public class RelayLink : INetLink
 
     // ---------------------------------------------------------------- Services Unity
 
-    static Task initTask;
+    static Task initTask, signInTask;
 
-    static async Task EnsureSignedIn()
+    static System.Threading.Mutex profileLock;
+
+    /// <summary>
+    /// Le premier jeu lancé sur ce PC garde toujours le même compte anonyme (même joueur pour le classement) ;
+    /// une deuxième copie ouverte en même temps prend un compte à part, pour ne pas se gêner en ligne.
+    /// </summary>
+    static string ProfileName()
+    {
+        // Test : -profil X utilise un compte anonyme à part (pour ne pas écrire sous l'identité du joueur)
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.IndexOf(args, "-profil");
+        if (i >= 0 && i + 1 < args.Length) return args[i + 1];
+        try
+        {
+            profileLock = new System.Threading.Mutex(true, "JeuDuChat_Profil", out bool first);
+            if (first) return "joueur";
+        }
+        catch { }
+        return "j" + (System.Diagnostics.Process.GetCurrentProcess().Id % 100000);
+    }
+
+    public static async Task EnsureSignedIn()
     {
         if (UnityServices.State != ServicesInitializationState.Initialized)
         {
             if (initTask == null)
             {
-                // Un profil par lancement : deux copies du jeu sur le même PC ne partagent pas le même compte anonyme
-                var options = new InitializationOptions().SetProfile("j" + (System.Diagnostics.Process.GetCurrentProcess().Id % 100000));
+                var options = new InitializationOptions().SetProfile(ProfileName());
                 initTask = UnityServices.InitializeAsync(options);
             }
             try { await initTask; }
             catch { initTask = null; throw; }
         }
         if (!AuthenticationService.Instance.IsSignedIn)
-            await AuthenticationService.Instance.SignInAnonymouslyAsync();
+        {
+            // Une seule connexion à la fois, partagée par toutes les demandes (classements, salon…)
+            if (signInTask == null || signInTask.IsFaulted || signInTask.IsCanceled)
+                signInTask = AuthenticationService.Instance.SignInAnonymouslyAsync();
+            await signInTask;
+        }
     }
 
     /// <summary>Message clair pour l'interface quand quelque chose échoue.</summary>

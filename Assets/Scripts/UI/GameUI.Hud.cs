@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -74,7 +74,11 @@ public partial class GameUI
                 break;
             case GameMode.Parkour:
                 title = "PARKOUR";
-                rule = "Passe les checkpoints jusqu'à l'arrivée, le plus vite possible. R ou Select : revenir au checkpoint · Retour arrière ou Y : recommencer, chrono à zéro.";
+                rule = $"Passe les checkpoints jusqu'à l'arrivée, le plus vite possible. {Bindings.Short(GameAction.Checkpoint)} ou Select : revenir au checkpoint · {Bindings.Short(GameAction.Recommencer)} ou Y : recommencer, chrono à zéro.";
+                break;
+            case GameMode.BacASable:
+                title = "BAC À SABLE";
+                rule = $"Pas de chrono, pas de chat : essaie tout ! Claque les autres pour t'amuser. {Bindings.Short(GameAction.Checkpoint)} ou Select : revenir au départ.";
                 break;
             case GameMode.Bombe:
                 title = "BOMBE";
@@ -92,7 +96,7 @@ public partial class GameUI
         helpPanel.Add(L($"Clavier : {move} bouger · {Bindings.Short(GameAction.Sauter)} sauter · {Bindings.Short(GameAction.Sprint)} sprint · {Bindings.Short(GameAction.Glisser)} glisser · {Bindings.Short(GameAction.Claque)} claque", "help-line"));
         helpPanel.Add(L("Manette : A sauter · LB sprint · B glisser · X ou RB claque", "help-line"));
         helpPanel.Add(L("Saute face à un mur pour l'escalader · cours le long d'un mur puis saute pour rebondir", "help-line"));
-        helpPanel.Add(L("Glisse sous les ouvertures basses · H : cacher l'aide · Échap : " + (manager.Session == SessionType.Local ? "pause" : "menu"), "help-line"));
+        helpPanel.Add(L($"Glisse sous les ouvertures basses · {Bindings.Short(GameAction.Aide)} : cacher l'aide · Échap : " + (manager.Session == SessionType.Local ? "pause" : "menu"), "help-line"));
         IgnorePicking(helpPanel);
         helpMode = manager.Mode;
     }
@@ -120,10 +124,11 @@ public partial class GameUI
             float run = me0.Finished ? me0.FinishTime : manager.RaceTime(me0);
             timerLabel.text = TagGameManager.FormatRaceTime(run);
         }
-        else timerLabel.text = bomb ? (tl < 10f ? $"{tl:0.0}" : $"{t}") : $"{t / 60}:{t % 60:00}";
+        else timerLabel.text = manager.IsSandbox ? "LIBRE" : bomb ? (tl < 10f ? $"{tl:0.0}" : $"{t}") : $"{t / 60}:{t % 60:00}";
         timerLabel.EnableInClassList("bomb", bomb);
-        timerLabel.EnableInClassList("urgent", manager.Phase == GamePhase.Playing && (bomb ? tl <= 5f : t <= 10));
-        modeLabel.text = manager.Mode == GameMode.Parkour ? $"{ParkourRecords.Summary(manager.MapId).ToUpperInvariant()} · FIN DANS {t / 60}:{t % 60:00} · {TagRunner.All.Count(r => r.Finished)} / {TagRunner.All.Count(r => r.isPlayer)} ARRIVÉ(S)"
+        timerLabel.EnableInClassList("urgent", manager.Phase == GamePhase.Playing && !manager.IsSandbox && (bomb ? tl <= 5f : t <= 10));
+        modeLabel.text = manager.IsSandbox ? $"BAC À SABLE · {TagRunner.All.Count(r => r.isPlayer)} JOUEUR(S)"
+            : manager.Mode == GameMode.Parkour ? $"{ParkourRecords.Summary(manager.MapId).ToUpperInvariant()} · FIN DANS {t / 60}:{t % 60:00} · {TagRunner.All.Count(r => r.Finished)} / {TagRunner.All.Count(r => r.isPlayer)} ARRIVÉ(S)"
             : manager.Mode == GameMode.Classique ? "CHAT CLASSIQUE"
             : manager.Mode == GameMode.Contamination ? $"CONTAMINATION · {manager.Survivors} SURVIVANT(S)"
             : $"BOMBE · {manager.AliveCount} EN VIE";
@@ -136,7 +141,8 @@ public partial class GameUI
             UpdateScores();
         }
 
-        if (helpMode != manager.Mode || helpKeys != Bindings.Short(GameAction.Sauter) + Bindings.Short(GameAction.Avancer)) { BuildHelp(); helpKeys = Bindings.Short(GameAction.Sauter) + Bindings.Short(GameAction.Avancer); }
+        string keysSig = Bindings.Short(GameAction.Sauter) + Bindings.Short(GameAction.Avancer) + Bindings.Short(GameAction.Checkpoint) + Bindings.Short(GameAction.Recommencer) + Bindings.Short(GameAction.Aide);
+        if (helpMode != manager.Mode || helpKeys != keysSig) { BuildHelp(); helpKeys = keysSig; }
         Show(helpPanel, helpVisible && manager.Phase == GamePhase.Playing && Time.time - helpShownAt < 25f);
 
         bool needClick = manager.HasMouseLocal && UnityEngine.Cursor.lockState != CursorLockMode.Locked &&
@@ -219,7 +225,7 @@ public partial class GameUI
         var mode = manager.Mode;
         bool it = me.IsIt;
         string role, info = "";
-        Color infoColor = Dark;
+        Color infoColor = new Color(0.93f, 0.93f, 0.93f); // texte clair sur le fond sombre du HUD
         string pill;
 
         if (me.Eliminated)
@@ -229,14 +235,21 @@ public partial class GameUI
             var watched = v.slot.parkour ? v.slot.parkour.Spectating : null;
             info = watched != null ? $"Tu regardes {manager.NameOf(watched)} · saut ou clic pour changer" : "";
         }
+        else if (mode == GameMode.BacASable)
+        {
+            pill = "pill-free";
+            role = "BAC À SABLE";
+            info = $"Claques reçues : {me.HitCount} · {Bindings.Short(GameAction.Checkpoint)} : revenir au départ";
+        }
         else if (mode == GameMode.Parkour)
         {
             pill = "pill-free";
             int n = manager.CheckpointCount;
+            string keys = $"{Bindings.Short(GameAction.Checkpoint)} : checkpoint · {Bindings.Short(GameAction.Recommencer)} / Y : recommencer";
             role = me.Finished ? "ARRIVÉ !" : $"CHECKPOINT {me.Checkpoint} / {Mathf.Max(0, n - 1)}";
             info = me.Finished ? $"Ton temps : {TagGameManager.FormatRaceTime(me.FinishTime)}"
-                : !me.RaceStarted ? "Bouge pour lancer le chrono · R : checkpoint · Retour arrière / Y : recommencer"
-                : $"{(me.Checkpoint >= n - 1 ? "Arrivée" : "Prochain checkpoint")} à {manager.DistanceToNext(me):0} m · {TagGameManager.FormatRaceTime(manager.RaceTime(me))} · R : checkpoint · Retour arrière / Y : recommencer";
+                : !me.RaceStarted ? "Bouge pour lancer le chrono · " + keys
+                : $"{(me.Checkpoint >= n - 1 ? "Arrivée" : "Prochain checkpoint")} à {manager.DistanceToNext(me):0} m · {TagGameManager.FormatRaceTime(manager.RaceTime(me))} · " + keys;
         }
         else if (it)
         {
@@ -255,7 +268,7 @@ public partial class GameUI
                 info = mode == GameMode.Contamination ? $"{manager.ItCount} chat(s) · le plus proche à {d:0} m"
                     : mode == GameMode.Bombe ? $"La bombe : {manager.NameOf(chat)} · {d:0} m"
                     : $"Le chat ({manager.NameOf(chat)}) est à {d:0} m";
-                if (d < 8f) infoColor = new Color(0.85f, 0.12f, 0.1f);
+                if (d < 8f) infoColor = new Color(1f, 0.42f, 0.36f);
             }
         }
         if (v.role.text != role) v.role.text = role;
@@ -278,7 +291,7 @@ public partial class GameUI
         Show(v.freeze, frozen);
         if (frozen) v.freeze.text = Mathf.CeilToInt(me.FrozenRemaining).ToString();
 
-        string tip = manager.IsParkour ? manager.TipFor(me) : null;
+        string tip = manager.IsParkour || manager.IsSandbox ? manager.TipFor(me) : null;
         Show(v.tip, tip != null);
         if (tip != null && v.tip.text != tip) v.tip.text = tip;
 
@@ -313,7 +326,8 @@ public partial class GameUI
     void UpdateScores()
     {
         var mode = manager.Mode;
-        scoreTitle.text = mode == GameMode.Parkour ? "COURSE · LE PLUS RAPIDE GAGNE"
+        scoreTitle.text = mode == GameMode.BacASable ? "BAC À SABLE · CLAQUES REÇUES"
+            : mode == GameMode.Parkour ? "COURSE · LE PLUS RAPIDE GAGNE"
             : mode == GameMode.Classique ? "TEMPS PASSÉ CHAT · LE PLUS HAUT PERD"
             : mode == GameMode.Contamination ? "TEMPS DE SURVIE · LE PLUS HAUT GAGNE"
             : "BOMBE · LE DERNIER DEBOUT GAGNE";
@@ -342,7 +356,8 @@ public partial class GameUI
             e.dot.style.backgroundColor = r.IsIt ? new Color(1f, 0.23f, 0.19f) : r.baseColor;
             string suffix = r.Eliminated ? "  · éliminé" : r.IsIt ? (mode == GameMode.Bombe ? "  · bombe" : mode == GameMode.Classique ? "  · chat" : "  · contaminé") : "";
             e.name.text = $"{i + 1}. {manager.NameOf(r)}{suffix}";
-            e.val.text = mode == GameMode.Parkour ? (r.Finished ? TagGameManager.FormatRaceTime(r.FinishTime) : $"CP {r.Checkpoint}")
+            e.val.text = mode == GameMode.BacASable ? $"{r.HitCount}"
+                : mode == GameMode.Parkour ? (r.Finished ? TagGameManager.FormatRaceTime(r.FinishTime) : $"CP {r.Checkpoint}")
                 : mode == GameMode.Bombe ? (r.Eliminated ? "—" : "en vie") : $"{(mode == GameMode.Classique ? r.ItTime : r.FreeTime):0} s";
             e.row.EnableInClassList("me", r.IsLocalHuman);
             e.row.EnableInClassList("it", r.IsIt);
@@ -396,7 +411,7 @@ public partial class GameUI
     // ---------------------------------------------------------------- Pause, menu en ligne, résultats
 
     VisualElement pausePage, onlineMenuPage, resultsPage, resultsList, resultsNext;
-    Button pauseRestart, onlineRestart;
+    Button pauseRestart, onlineRestart, pauseEndSandbox, onlineEndSandbox;
     Label resultsHeadline, resultsWait;
     Button resultsReplay, resultsMenu;
     float nextResults;
@@ -405,14 +420,18 @@ public partial class GameUI
     {
         pauseRestart = B("Recommencer le parcours", () => manager.RestartLocalRaces());
         onlineRestart = B("Recommencer le parcours", () => manager.RestartLocalRaces());
+        pauseEndSandbox = B("Terminer (changer de mode)", () => manager.FinishSandbox());
+        onlineEndSandbox = B("Terminer (changer de mode)", () => manager.FinishSandbox());
         pausePage = SmallMenu("Pause",
             B("Reprendre", () => manager.Resume(), "btn-primary"),
             pauseRestart,
+            pauseEndSandbox,
             B("Options", OpenOptionsOverlay),
             B("Menu principal", () => manager.StopSession(), "btn-ghost"));
         onlineMenuPage = SmallMenu("Menu",
             B("Reprendre", () => manager.Resume(), "btn-primary"),
             onlineRestart,
+            onlineEndSandbox,
             B("Options", OpenOptionsOverlay),
             B("Quitter la partie", () => manager.LeaveSession(), "btn-ghost"));
         resultsPage = BuildResults();
@@ -454,12 +473,14 @@ public partial class GameUI
         left.style.marginRight = 36;
         var scroll = new ScrollView(ScrollViewMode.Vertical);
         scroll.style.maxHeight = 520;
+        menuRefreshers.Add(() => scroll.style.maxHeight = manager.IsParkour ? 250 : 520); // place pour le classement mondial
         resultsList = V();
         scroll.Add(resultsList);
         left.Add(scroll);
         resultsWait = L("En attente de l'hôte pour la prochaine manche…", "muted");
         resultsWait.style.marginTop = 12;
         left.Add(resultsWait);
+        left.Add(LeaderboardPanel(() => manager.MapId, () => manager.IsParkour)); // classement mondial du parcours qu'on vient de faire
         cols.Add(left);
 
         resultsNext = V("grow");
@@ -467,11 +488,22 @@ public partial class GameUI
         nextTitle.style.marginTop = 0;
         resultsNext.Add(nextTitle);
         var nextModes = ModeCards(() => manager.IsAuthority, true, true);
-        nextModes.Query<Label>(className: "card-title").ForEach(l => l.style.fontSize = 17); // les 4 modes tiennent sur la ligne
+        nextModes.Query<Label>(className: "card-title").ForEach(l => l.style.fontSize = 16); // les 4 modes tiennent sur la ligne
+        nextModes.Query<VisualElement>(className: "card").ForEach(cd => { cd.style.paddingLeft = 10; cd.style.paddingRight = 6; cd.style.marginLeft = 4; cd.style.marginRight = 4; });
         resultsNext.Add(nextModes);
         resultsNext.Add(L("CARTE", "h2"));
         resultsNext.Add(MapCardsGrid(() => manager.IsAuthority, true));
-        resultsNext.Add(L("R : rejouer · Échap : menu", "muted"));
+        resultsNext.Add(SettingsRow(() => manager.IsAuthority));
+        var lookRow = V("row");
+        lookRow.style.marginTop = 10;
+        lookRow.Add(B("Personnage", OpenCharacterOverlay, "btn-small"));
+        var opt = B("Options et touches", OpenOptionsOverlay, "btn-small");
+        opt.style.marginLeft = 10;
+        lookRow.Add(opt);
+        resultsNext.Add(lookRow);
+        var replayHint = L("", "muted");
+        menuRefreshers.Add(() => { string h = $"{Bindings.Short(GameAction.Checkpoint)} : rejouer · Échap : menu"; if (replayHint.text != h) replayHint.text = h; });
+        resultsNext.Add(replayHint);
         cols.Add(resultsNext);
         p.Add(cols);
         resultsMenu = B("Menu principal", () => manager.LeaveSession(), "btn-ghost");
@@ -486,7 +518,10 @@ public partial class GameUI
         Show(pausePage, ph == GamePhase.Playing && manager.Paused && !optionsOverlay);
         Show(onlineMenuPage, ph == GamePhase.Playing && manager.ShowOnlineMenu && !optionsOverlay);
         Show(resultsPage, ph == GamePhase.Over && !optionsOverlay);
+        if (ph == GamePhase.Over && optionsOverlay) Show(menuLayer, true);
         Show(pauseRestart, manager.IsParkour);
+        Show(pauseEndSandbox, manager.IsSandbox && manager.IsAuthority);
+        Show(onlineEndSandbox, manager.IsSandbox && manager.IsAuthority);
         Show(onlineRestart, manager.IsParkour);
         if (ph == GamePhase.Over) foreach (var r in menuRefreshers) r(); // cartes de la manche suivante
         if (ph == GamePhase.Over && Time.time >= nextResults)
@@ -510,6 +545,7 @@ public partial class GameUI
             var r = rank[i];
             var row = V("rank-row");
             row.EnableInClassList("me", r.IsLocalHuman);
+            for (int k = 1; k <= 3; k++) row.EnableInClassList("podium-" + k, i == k - 1 && rank.Count > 1);
             string medal = i == 0 ? " gold" : i == 1 ? " silver" : i == 2 ? " bronze" : "";
             row.Add(L($"{i + 1}", "rank-num" + medal));
             var dot = V("dot");

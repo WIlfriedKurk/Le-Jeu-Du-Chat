@@ -1,8 +1,8 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-public enum GameMode { Classique, Contamination, Bombe, Parkour }
+public enum GameMode { Classique, Contamination, Bombe, Parkour, BacASable }
 public enum GamePhase { Menu, Lobby, Playing, Over }
 public enum SessionType { None, Local, Host, Client }
 
@@ -122,7 +122,7 @@ public partial class TagGameManager : MonoBehaviour
         if (mode != null)
         {
             string m = mode.ToLowerInvariant();
-            Mode = m.StartsWith("cont") ? GameMode.Contamination : m.StartsWith("bomb") ? GameMode.Bombe : m.StartsWith("park") ? GameMode.Parkour : GameMode.Classique;
+            Mode = m.StartsWith("cont") ? GameMode.Contamination : m.StartsWith("bomb") ? GameMode.Bombe : m.StartsWith("park") ? GameMode.Parkour : m.StartsWith("bac") || m.StartsWith("sand") ? GameMode.BacASable : GameMode.Classique;
         }
         string q = ArgValue(args, "-quitafter");
         if (q != null && float.TryParse(q, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float secs))
@@ -134,19 +134,22 @@ public partial class TagGameManager : MonoBehaviour
         {
             MapId = Mathf.Clamp(mapArg, 0, MapLibrary.Count - 1);
             if (MapLibrary.IsParkour(MapId)) Mode = GameMode.Parkour;
-            else if (Mode == GameMode.Parkour) Mode = GameMode.Classique;
+            else if (MapId == MapLibrary.SandboxId) Mode = GameMode.BacASable;
+            else if (Mode == GameMode.Parkour || Mode == GameMode.BacASable) Mode = GameMode.Classique;
         }
-        if (MapLibrary.IsParkour(MapId) != (Mode == GameMode.Parkour))
-            MapId = Enumerable.Range(0, MapLibrary.Count).First(i => MapLibrary.IsParkour(i) == (Mode == GameMode.Parkour));
+        if (!MapLibrary.Fits(MapId, Mode)) MapId = MapLibrary.FirstFor(Mode);
         LoadMap(MapId);
 
         string joueurs = ArgValue(args, "-joueurs");
         NetSession.ForceWebSocket = HasArg(args, "-ws");
+        string pseudoArg = ArgValue(args, "-pseudo");
+        if (pseudoArg != null) { PlayerName = pseudoArg; pseudoFromArgs = true; } // test uniquement, jamais enregistré
+        if (HasArg(args, "-testclassement")) { StartCoroutine(OnlineLeaderboard.Test()); return; }
         if (HasArg(args, "-testparcours"))
         {
             var test = gameObject.AddComponent<ParkourTest>();
             test.manager = this;
-            StartCoroutine(test.Run(map != null && MapLibrary.IsParkour(MapId) ? new[] { MapId } : new[] { 5, 6, 7, 8, 9 }));
+            StartCoroutine(test.Run(map != null && MapLibrary.IsParkour(MapId) ? new[] { MapId } : new[] { 5, 6, 7, 8, 9, 11 }));
             return;
         }
         if (HasArg(args, "-auditmaps"))
@@ -285,7 +288,7 @@ public partial class TagGameManager : MonoBehaviour
 
     void HandleGlobalKeys()
     {
-        bool pausePressed = Input.GetKeyDown(KeyCode.Escape);
+        bool pausePressed = Input.GetKeyDown(KeyCode.Escape) || Bindings.Down(GameAction.Pause);
         for (int pad = 1; pad <= 4; pad++)
             if (Input.GetKeyDown((KeyCode)((int)KeyCode.Joystick1Button0 + (pad - 1) * 20 + 7))) pausePressed = true;
 
@@ -296,7 +299,7 @@ public partial class TagGameManager : MonoBehaviour
             else showOnlineMenu = !showOnlineMenu;
         }
 
-        if (Phase == GamePhase.Over && IsAuthority && Input.GetKeyDown(KeyCode.R) && !UiBlocksEscape) Replay();
+        if (Phase == GamePhase.Over && IsAuthority && (Bindings.Down(GameAction.Checkpoint) || Bindings.Down(GameAction.Recommencer)) && !UiBlocksEscape) Replay();
     }
 
     public bool HasMouseLocal => Locals.Any(s => s.input != null && s.input.UsesMouse);
@@ -384,6 +387,8 @@ public partial class TagGameManager : MonoBehaviour
 
     void TickRules(float dt)
     {
+        // Bac à sable : pas de chrono, pas de chat, la partie ne finit jamais (on quitte par le menu)
+        if (Mode == GameMode.BacASable) { TimeLeft = RoundLength; return; }
         TimeLeft -= dt;
         var all = TagRunner.All;
         foreach (var r in all)
@@ -478,8 +483,9 @@ public partial class TagGameManager : MonoBehaviour
         }
         Phase = GamePhase.Playing;
         ResetParkourRound();
-        if (list.Count > 0 && Mode != GameMode.Parkour) MakeIt(list[Random.Range(0, list.Count)], null, startFreeze);
-        string intro = Mode == GameMode.Parkour ? "Parkour : atteins l'arrivée le plus vite possible !"
+        if (list.Count > 0 && Mode != GameMode.Parkour && Mode != GameMode.BacASable) MakeIt(list[Random.Range(0, list.Count)], null, startFreeze);
+        string intro = Mode == GameMode.BacASable ? "Bac à sable : essaie tout, sans chrono !"
+            : Mode == GameMode.Parkour ? "Parkour : atteins l'arrivée le plus vite possible !"
             : Mode == GameMode.Classique ? "Chat classique : évite d'être le chat !"
             : Mode == GameMode.Contamination ? "Contamination : survis le plus longtemps !"
             : $"Bombe : refile-la avant {bombFuse:0} secondes !";
@@ -749,6 +755,7 @@ public partial class TagGameManager : MonoBehaviour
             net = null;
         }
         DestroyRunners();
+        nextNetId = 0;
         Session = SessionType.None;
         Phase = GamePhase.Menu;
         Paused = false;
@@ -766,7 +773,8 @@ public partial class TagGameManager : MonoBehaviour
         }
         Locals.Clear();
         byNetId.Clear();
-        nextNetId = 0;
+        // nextNetId n'est PAS remis à zéro ici : en ligne, une relance donne de nouveaux numéros,
+        // sinon les clients prennent les nouveaux coureurs pour les anciens (mauvais pseudos)
     }
 
     void AddLocalSlot(int index, int count, PlayerInputSource input, string name, CharacterLook look, string sign, int netId, int ownerId)
@@ -847,6 +855,7 @@ public partial class TagGameManager : MonoBehaviour
     public List<TagRunner> Ranking()
     {
         if (Mode == GameMode.Parkour) return ParkourRanking();
+        if (Mode == GameMode.BacASable) return TagRunner.All.OrderBy(r => r.HitCount).ToList(); // le moins claqué en premier
         if (Mode == GameMode.Bombe)
             // Encore en vie d'abord, puis du dernier éliminé au premier
             return TagRunner.All.OrderBy(r => r.Eliminated ? 1 : 0).ThenByDescending(r => r.EliminatedOrder).ThenBy(r => r.ItTime).ToList();
@@ -859,6 +868,7 @@ public partial class TagGameManager : MonoBehaviour
     {
         var rank = Ranking();
         if (rank.Count == 0) return "";
+        if (Mode == GameMode.BacASable) return "Bac à sable";
         if (Mode == GameMode.Parkour)
             return rank[0].Finished ? $"Vainqueur : {rank[0].displayName} en {FormatRaceTime(rank[0].FinishTime)}" : "Personne n'a atteint l'arrivée…";
         if (Mode == GameMode.Bombe)
@@ -900,6 +910,7 @@ public partial class TagGameManager : MonoBehaviour
     // ---------------------------------------------------------------- Préférences
 
     public string PlayerName = "Joueur";
+    bool pseudoFromArgs;
     public string JoinAddress = "127.0.0.1";
     public string PortText = NetSession.DefaultPort.ToString();
 
@@ -922,9 +933,13 @@ public partial class TagGameManager : MonoBehaviour
         GamepadInput.LookSpeed = PlayerPrefs.GetFloat("sensiManette", 200f);
     }
 
+    /// <summary>Visite de captures en cours : rien n'est enregistré (elle peut être coupée à tout moment).</summary>
+    public bool SuspendPrefs;
+
     public void SavePrefs()
     {
-        PlayerPrefs.SetString("pseudo", PlayerName);
+        if (SuspendPrefs) return;
+        if (!pseudoFromArgs) PlayerPrefs.SetString("pseudo", PlayerName); // un pseudo de test ne remplace pas celui du joueur
         PlayerPrefs.SetString("ip", JoinAddress);
         PlayerPrefs.SetString("port", PortText);
         PlayerPrefs.SetInt("mode", (int)Mode);

@@ -49,7 +49,7 @@ public class RunnerFactory : MonoBehaviour
     readonly Dictionary<Color, Material> matCache = new Dictionary<Color, Material>();
 
     /// <summary>Matériau partagé par couleur (instancié par le GPU : moins d'appels de rendu).</summary>
-    Material Colored(Color c)
+    public Material Colored(Color c)
     {
         if (matCache.TryGetValue(c, out var m) && m != null) return m;
         m = new Material(bodyBase) { color = c, enableInstancing = true };
