@@ -10,13 +10,11 @@ public partial class GameUI
     /// <summary>Nouveautés de cette version (titre, phrase simple). À mettre à jour à chaque version.</summary>
     static readonly (string title, string text)[] WhatsNewItems =
     {
-        ("Mode Bac à sable", "Un grand terrain libre pour essayer tous les mouvements : rampes, rails, tremplins, glace, escalade. Pas de chrono, pas de chat."),
-        ("Classements mondiaux", "Tes meilleurs temps sont envoyés en ligne et visibles par tous les joueurs. Bouton « Classements » ici, sur l'accueil."),
-        ("Toutes les touches", "Change aussi les touches pour revenir au checkpoint, recommencer, afficher l'aide et mettre en pause."),
-        ("Personnages dans le salon", "En ligne, chaque joueur apparaît en 3D sur son socle, avec son pseudo."),
-        ("Deux nouvelles cartes", "Le Parc (pour jouer au chat) et la Grande Traversée, un parcours de 300 mètres."),
-        ("Sprint automatique", "Une option pour courir tout le temps, sans garder la touche appuyée."),
-        ("Salon plus pratique", "Change ton pseudo, ton personnage et les réglages de la partie sans quitter le salon."),
+        ("Nouveaux personnages", "Les personnages sont remodelés, avec des petits pieds. Choisis ta silhouette : Fève, Boule, Grand ou Poire."),
+        ("Plein de nouveaux styles", "Chapeaux (bonnet, couronne, hélice…), oreilles (ours, lapin, antennes, cornes), bouches, écharpe, lunettes, nœud papillon, rayures et taches."),
+        ("Écran Personnage en onglets", "Corps, Visage, Tête, Main et panneau. Le bouton « Au hasard » invente un personnage pour toi."),
+        ("Clé de transfert", "Dans Classements : copie ta clé, colle-la sur un autre PC, et tes records et ton personnage te suivent."),
+        ("Classement en fin de manche", "Clique sur un parcours pour la manche suivante : son classement mondial s'affiche tout de suite."),
     };
 
     const string WhatsNewKey = "nouveautes_vues";
